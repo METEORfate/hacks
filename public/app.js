@@ -1009,7 +1009,10 @@ async function renderRound(_hash, signal) {
 /* ---------------- 启动 ---------------- */
 
 window.addEventListener('scroll', () => {
-  $('#nav').classList.toggle('scrolled', window.scrollY > 12);
+  const nav = $('#nav');
+  if (!nav) return;
+  nav.classList.toggle('scrolled', window.scrollY > 12);
+  syncNavHeight();
 });
 
 window.addEventListener('hashchange', router);

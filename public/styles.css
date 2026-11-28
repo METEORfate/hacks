@@ -211,7 +211,7 @@ p { margin: 0; }
   background: rgba(243, 237, 224, 0.84);
   backdrop-filter: blur(16px) saturate(1.08);
   border-bottom: 1px solid transparent;
-  transition: border-color 0.3s ease, padding 0.3s ease, box-shadow 0.3s ease;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
 }
 .nav.scrolled {
   border-bottom-color: var(--line);
@@ -851,6 +851,7 @@ p { margin: 0; }
 .name-form:focus-within { border-bottom-color: var(--cinnabar); }
 .name-form input {
   flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   font-family: var(--serif);
