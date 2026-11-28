@@ -1282,5 +1282,48 @@ p { margin: 0; }
 /* ---------- 侧栏画像微调 ---------- */
 .side-portrait { aspect-ratio: 1 / 1.08; }
 .side-portrait img { object-position: center 8%; }
-.pc-initial { font-size: 68px; color: rgba(28, 25, 23, 0.16); font-family: var(--serif); }
-.result-portrait .pc-initial { font-size: 96px; color: rgba(28, 25, 23, 0.14); }
+.pc-initial { font-size: 68px; color: rgba(28, 25, 23, 0.26); font-family: var(--serif); }
+.result-portrait .pc-initial { font-size: 96px; color: rgba(28, 25, 23, 0.24); }
+
+/* ---------- 视觉打磨：空对话页不再是一块死白 ---------- */
+.chat-empty {
+  margin: auto;
+  padding: 0 20px;
+  max-width: 640px;
+}
+/* 让空态在整块对话区内真正居中，而不是被内容高度顶到上方 */
+.thread-inner { min-height: 100%; }
+.chat-empty .big {
+  font-size: clamp(44px, 4.6vw, 64px);
+  line-height: 1.15;
+  letter-spacing: 0.30em;
+  text-indent: 0.30em;
+  color: rgba(28, 25, 23, 0.34);
+  margin-bottom: 24px;
+}
+.chat-empty .big::after {
+  content: "";
+  display: block;
+  width: 40px;
+  height: 1px;
+  margin: 20px auto 0;
+  background: var(--cinnabar);
+  opacity: 0.55;
+}
+.chat-empty p {
+  font-size: 14.5px;
+  line-height: 2.05;
+  max-width: 32em;
+  margin: 0 auto;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.starters { align-items: flex-start; }
+.starter { max-width: 100%; }
+
+@media (max-width: 720px) {
+  .chat-empty { padding: 0 6px; }
+  .chat-empty .big { font-size: 40px; margin-bottom: 20px; }
+  .chat-empty p { font-size: 13.5px; }
+}
+
