@@ -9,3 +9,5 @@ backend/data/
 .workbuddy/
 assets/source/
 .e2e-*.mjs
+server*.log
+.shot-*.png

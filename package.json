@@ -10,7 +10,10 @@
     "test": "node --test \"test/*.test.js\"",
     "smoke": "node scripts/smoke.mjs",
     "eval:voice": "node scripts/voice-eval.mjs",
-    "revoice": "node scripts/revoice.mjs"
+    "revoice": "node scripts/revoice.mjs",
+    "eval:fidelity": "node scripts/fidelity-eval.mjs",
+    "report:fidelity": "node scripts/fidelity-report.mjs",
+    "build:packs": "node scripts/build-packs.mjs"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

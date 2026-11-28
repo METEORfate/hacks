@@ -275,7 +275,7 @@ async function renderHall(_hash, signal) {
 
 /* ---------------- 唤醒页 ---------------- */
 
-const SUGGEST = ['杜甫', '庄子', '辛弃疾', '陶渊明', '李清照', '曹操'];
+const SUGGEST = ['杜甫', '鲁迅', '庄子', '辛弃疾', '陶渊明', '李清照'];
 
 function renderAwaken(_hash, signal) {
   app.innerHTML = `
@@ -283,11 +283,11 @@ function renderAwaken(_hash, signal) {
     <div class="awaken-head">
       <div class="eyebrow">Awakening</div>
       <h1>你想见谁？</h1>
-      <p>输入历史人物的姓名，生成一份包含价值观、思维方式和参考资料的人物档案。</p>
+      <p>输入一位已故人物的姓名，古今中外皆可，生成一份包含价值观、思维方式和参考资料的人物档案。</p>
     </div>
 
     <form class="name-form" id="nameForm">
-      <input id="nameInput" aria-label="历史人物姓名" placeholder="输入人物姓名，如 杜甫" maxlength="40" autocomplete="off" required />
+      <input id="nameInput" aria-label="人物姓名" placeholder="输入人物姓名，如 杜甫、鲁迅" maxlength="40" autocomplete="off" required />
       <button class="btn btn-cinnabar" type="submit" id="wakeBtn">唤醒 →</button>
     </form>
 
@@ -341,7 +341,9 @@ const STAGES = [
   { key: 'identify', label: '辨识身份', hint: '确认此人为谁，必要时排除同名' },
   { key: 'research', label: '查阅公开资料', hint: '研究模式会尝试查阅百科生平' },
   { key: 'distill', label: '蒸馏认知体系', hint: '提炼价值观、心智模型与决策方式' },
-  { key: 'verify', label: '检查档案完整性', hint: '检查思想档案和参考条目的结构' },
+  { key: 'style', label: '蒸馏语言风格', hint: '时代母语、用词、句式、修辞与禁忌' },
+  { key: 'dialogues', label: '编写模拟对白', hint: '生成 10–20 组 few-shot 语料' },
+  { key: 'verify', label: '人格保真校验', hint: '检查语言、时代与 AI 痕迹' },
   { key: 'save', label: '唤醒人物', hint: '写入故人阁，此后可随时对话' },
 ];
 
@@ -446,8 +448,33 @@ async function startDistill(name, quick, signal) {
             <summary>查看蒸馏出的 SKILL.md（人物思想档案）</summary>
             <pre>${esc(p.skill || '')}</pre>
           </details>
+          <details class="skill-peek archive-peek" data-id="${esc(p.id)}">
+            <summary>查看语言风格档案（style.md${p.dialogueCount ? ` · ${p.dialogueCount} 组模拟对白` : ''}）</summary>
+            <pre>加载中…</pre>
+          </details>
         </div>
       </div>`;
+    const peek = $('#resultRoot .archive-peek');
+    peek?.addEventListener('toggle', async () => {
+      if (!peek.open || peek.dataset.loaded) return;
+      peek.dataset.loaded = '1';
+      const pre = peek.querySelector('pre');
+      try {
+        const data = await getJSON(`/api/personas/${encodeURIComponent(peek.dataset.id)}/archive`);
+        const a = data.archive || {};
+        pre.textContent = [
+          a.style || '',
+          '',
+          '—— 可考原话 ——',
+          a.voiceBook || '',
+          '',
+          '—— 案例库 ——',
+          a.casebook || '',
+        ].join('\n');
+      } catch {
+        pre.textContent = '档案读取失败';
+      }
+    });
     toast(existing ? `${p.name}已在故人阁` : `${p.name}已入驻故人阁`);
     state.personas = [];
     $('#resultRoot').scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -667,6 +694,13 @@ async function renderChat(hash, signal) {
             acc = ev.replace ? ev.text : acc + ev.text;
             bubble.textContent = acc;
             scrollThread();
+          } else if (ev.type === 'fidelity') {
+            const line = document.createElement('div');
+            line.className = 'fid-line';
+            const label = ev.repaired ? '经人格保真审查改写' : '人格保真校验通过';
+            const detail = ev.repaired && ev.hits?.length ? `（${ev.hits.slice(0, 2).join('、')}）` : '';
+            line.innerHTML = `<span class="fid-dot"></span>${esc(label + detail)}`;
+            aiWrap.insertBefore(line, aiWrap.querySelector('.trace-bar'));
           } else if (ev.type === 'sources') {
             bubble.classList.remove('typing');
             if (ev.items?.length) renderSources(aiWrap, ev.items);
