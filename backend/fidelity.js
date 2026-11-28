@@ -26,6 +26,10 @@ const AI_TRACES = [
   [/(\*\*|^#{1,6}\s|^\s*[-*•]\s|^\s*\d+[.、]\s)/m, 'Markdown 或编号清单', 3],
   [/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u, 'emoji', 3],
   [/（(摆了?|叹了?|笑了?|沉默|抬头|低头|顿了顿|停了?|摇头|点头|沉吟|轻声|皱眉|看向|望向|端起|放下)[^）]{0,12}）/g, '括号动作神态描写', 3],
+  // 舞台提示换一种写法同样出戏：「（执茶盏拂尘，眸光灼灼）」这类没被上一条命中的，按位置兜住。
+  // 括注里的书名号/引号通常是出处，不在此列。
+  [/^[\s　]*【?（[^（）《》「」]{1,40}）/, '开篇括号动作神态', 4],
+  [/[。！？]\s*（[^（）《》「」]{1,30}）/, '句中括号动作神态', 3],
   [/\((sighs?|smiles?|laughs?|pauses?|nods?)\)/gi, '英式舞台提示', 4],
   [/(加油|祝你好运|一切都会(好起来|过去)|相信自己|你一定可以的)/g, '通用安慰话术', 2],
   [/(内心深处|倾听内心|做回自己|真正的自己|与自己和解|接纳自己|找到自我)/g, '现代心理话术', 2],
@@ -141,7 +145,7 @@ export function checkFidelity({ text, persona = {}, userText = '' }) {
   return { score, ok: score === 0, hits };
 }
 
-function repairPrompt({ persona, userText, draft, hits, signal: _signal }) {
+function repairPrompt({ persona, userText, draft, hits, brief = false }) {
   const c = persona.constraints || {};
   const modern = personaIsModern(persona);
   const style = persona.styleDoc ? persona.styleDoc.slice(0, 2600) : '';
@@ -155,10 +159,13 @@ function repairPrompt({ persona, userText, draft, hits, signal: _signal }) {
 ${hits.map((h) => `- ${h.name}${h.sample ? `（“${h.sample}”）` : ''}`).join('\n')}
 
 【改写要求】
+0. 若失真是"无端引入现代概念"，说明这段话把对方时代的物件当成了他自己的：把出现那个词的整句删掉或改写掉，不要保留该词，也不要为了保住它而补一句「此是推演」。宁可少说一件事，也不要让人当场出戏。
 0. 若失真是"回避真实性提问"：用第一人称坦率说明——你是依据史料与作品生成的 AI 模拟，不是本人；可以保留人物口吻，但不得含糊其辞、不得反问岔开。
 0. 若失真是"无端推演标记"，说明这段话与古今差异无关：把「此是推演」及同类标记整句删掉，不要换一种说法保留。
 1. 保留原意与具体内容，不要改成泛泛的劝慰；不要增添史料。
-2. 若原文过短（不足百字），就补上一件具体的事或一层具体的道理，写足 140 字左右；不要靠排比和形容词凑长度。
+${brief
+        ? '2. 这段话本来就该短（席间插话）：不要加长，删掉失真的部分就好，长度与原文相当。'
+        : '2. 若原文过短（不足百字），就补上一件具体的事或一层具体的道理，写足 140 字左右；不要靠排比和形容词凑长度。'}
 3. 严格用第一人称，按人物的称呼、句长、语气重写，${modern ? '用他那个时代的现代汉语，不要文言腔' : '不要模仿文言腔调'}，也不要现代客服腔。
 4. 正文只能是中文，不许保留任何英文单词、拼音或拉丁字母：对方提到的外文概念要用中文说法重述（如把 wu-wei 说成「无为」）。标点一律用全角（，。？！：；），不要半角。${modern ? '不要使用他去世之后才出现的词，也不要用「此是推演」这种古人口吻。' : '除用户自己提到的词，不引入现代概念；确需推演现代事物，只用一次「此是推演」。'}
 5. 只输出改写后的正文，不要解释，不要加引号或标题。
@@ -169,16 +176,16 @@ ${style}`,
       { role: 'user', content: `用户刚才说：${userText}\n\n待改写：\n${draft}` },
     ],
     temperature: 0.35,
-    maxTokens: 1200,
+    maxTokens: brief ? 700 : 1200,
   };
 }
 
 /** 规则过不了时请模型改写一次；返回 { text, reviewed, repaired } */
-export async function repairReply({ text, persona, userText, signal }) {
+export async function repairReply({ text, persona, userText, signal, brief = false }) {
   const first = checkFidelity({ text, persona, userText });
   if (first.ok || first.score < 3) return { text, reviewed: false, repaired: false, hits: first.hits };
   try {
-    const rewritten = await complete({ ...repairPrompt({ persona, userText, draft: text, hits: first.hits }), signal, model: config.UTILITY_MODEL });
+    const rewritten = await complete({ ...repairPrompt({ persona, userText, draft: text, hits: first.hits, brief }), signal, model: config.UTILITY_MODEL });
     const clean = String(rewritten || '').trim().replace(/^["“「]|["”」]$/g, '');
     if (!clean) return { text, reviewed: true, repaired: false, hits: first.hits };
     const second = checkFidelity({ text: clean, persona, userText });

@@ -5,10 +5,11 @@ import { randomUUID } from 'node:crypto';
 import {
   ROOT, allPersonas, getPersona, getChats, appendChats, clearChats,
   getMemory, addMemories, deleteMemory, updateMemory, publicPersona,
+  createRoundtable, getRoundtable, saveRoundtable, deleteRoundtable, listRoundtables,
 } from './backend/store.js';
 import { runChat } from './backend/chat.js';
 import { runDistill } from './backend/distill.js';
-import { runRoundtable } from './backend/roundtable.js';
+import { runOpening, runTurn, runSummary } from './backend/roundtable.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -158,43 +159,242 @@ app.post('/api/chat', async (req, res) => {
   }
 });
 
-app.post('/api/distill', async (req, res) => {
+/* ---------------- 唤醒故人：服务端后台蒸馏任务 ----------------
+   蒸馏要跑一两分钟。以前它挂在一条 SSE 连接上，页面一切走连接就断、任务跟着死。
+   现在任务在服务端跑，页面只是「看客」：换页、刷新、关标签页都不影响进度，
+   回来时用 /stream?from=N 补齐错过的事件即可复原界面。 */
+
+const DISTILL_TTL = 30 * 60 * 1000;    // 结束后保留半小时，够重新连回来取结果
+const DISTILL_LIMIT = 10 * 60 * 1000;  // 单次唤醒最长十分钟
+const distillJobs = new Map();
+
+const jobSnapshot = (job) => ({
+  id: job.id,
+  name: job.name,
+  quick: job.quick,
+  status: job.status,
+  stage: job.stage,
+  elapsed: job.elapsed,
+  existing: job.existing,
+  persona: job.persona,
+  error: job.error,
+  startedAt: job.startedAt,
+  events: job.events,
+});
+
+function createDistillJob(session, { name, quick }) {
+  const job = {
+    id: randomUUID(),
+    session,
+    name,
+    quick,
+    status: 'running',
+    stage: '',
+    events: [],
+    listeners: new Set(),
+    persona: null,
+    existing: false,
+    error: '',
+    elapsed: 0,
+    startedAt: Date.now(),
+    controller: new AbortController(),
+    cancelled: false,
+  };
+  distillJobs.set(job.id, job);
+
+  const emit = (event) => {
+    if (job.status !== 'running') return; // 收尾之后的事件一律丢弃
+    job.events.push(event);
+    if (event.type === 'stage') job.stage = event.key;
+    if (event.type === 'done') {
+      job.status = 'done';
+      job.persona = event.persona || null;
+      job.existing = event.existing === true;
+      job.elapsed = event.elapsed ?? 0;
+    } else if (event.type === 'error') {
+      job.status = 'error';
+      job.error = event.message || '唤醒中断';
+    }
+    for (const listener of [...job.listeners]) listener(event);
+    if (job.status === 'running') return;
+    for (const listener of [...job.listeners]) listener.end();
+    job.listeners.clear();
+    const timer = setTimeout(() => distillJobs.delete(job.id), DISTILL_TTL);
+    timer.unref?.();
+  };
+
+  const timeout = setTimeout(() => job.controller.abort(), DISTILL_LIMIT);
+  timeout.unref?.();
+  (async () => {
+    try {
+      await runDistill({ name, quick, emit, signal: job.controller.signal });
+      if (job.status === 'running') emit({ type: 'error', message: '唤醒中断了，请重试。' });
+    } catch (error) {
+      if (job.status !== 'running') return;
+      if (job.cancelled) return emit({ type: 'error', message: '这次唤醒已取消。' });
+      if (job.controller.signal.aborted) return emit({ type: 'error', message: '唤醒超时了，请稍后再试一次。' });
+      console.error('[distill]', error.message);
+      emit({ type: 'error', message: '唤醒暂时中断。请检查模型配置或网络后重试。' });
+    } finally {
+      clearTimeout(timeout);
+    }
+  })();
+
+  return job;
+}
+
+app.post('/api/distill', (req, res) => {
   const { name, quick = true } = req.body || {};
   const target = trimmed(name);
   if (!target || target.length > 40) return res.status(400).json({ error: '请输入 1–40 字的人物姓名' });
-  const { send, close, signal } = sse(res);
-  try {
-    await runDistill({ name: target, quick: quick === true, emit: send, signal });
-  } catch (error) {
-    if (!signal.aborted) {
-      console.error('[distill]', error.message);
-      send({ type: 'error', message: '唤醒暂时中断。请检查模型配置或网络后重试。' });
-    }
-  } finally {
-    close();
-  }
+  // 同一位还在唤醒中：直接复用，避免连点两下开出两个任务
+  const running = [...distillJobs.values()].find(
+    (job) => job.session === req.echoesSession && job.status === 'running' && job.name === target
+  );
+  const job = running || createDistillJob(req.echoesSession, { name: target, quick: quick === true });
+  res.status(202).json({ job: jobSnapshot(job) });
 });
 
-app.post('/api/roundtable', async (req, res) => {
+function pickJob(req, res) {
+  const job = distillJobs.get(req.params.jid);
+  if (!job || job.session !== req.echoesSession) {
+    res.status(404).json({ error: '这次唤醒已结束' });
+    return null;
+  }
+  return job;
+}
+
+app.get('/api/distill/:jid', (req, res) => {
+  const job = pickJob(req, res);
+  if (job) res.json({ job: jobSnapshot(job) });
+});
+
+/** from=N：先补齐第 N 条之后的旧事件，再接上后续。返回时页面已经「复原」 */
+app.get('/api/distill/:jid/stream', (req, res) => {
+  const job = pickJob(req, res);
+  if (!job) return;
+  const from = Math.max(0, Number(req.query.from) || 0);
+  const { send, close } = sse(res);
+  // 同步回放 + 挂监听之间不会有别的 tick 插入，因此不会漏掉收尾事件
+  job.events.slice(from).forEach(send);
+  if (job.status !== 'running') return close();
+  const listener = (event) => {
+    send(event);
+    if (event.type === 'done' || event.type === 'error') close();
+  };
+  listener.end = close;
+  job.listeners.add(listener);
+  // 页面切走只会摘掉这条连接，任务本身继续跑
+  res.on('close', () => job.listeners.delete(listener));
+});
+
+app.post('/api/distill/:jid/cancel', (req, res) => {
+  const job = pickJob(req, res);
+  if (!job) return;
+  job.cancelled = true;
+  job.controller.abort();
+  res.json({ ok: true });
+});
+
+/* ---------------- 千年圆桌：一张可以随时插话的席 ---------------- */
+
+const roundKey = (req, rid) => `${req.echoesSession}-rt-${rid}`;
+const decorate = (session, personas) => ({
+  ...session,
+  personas: personas.map((p) => publicPersona(p)),
+});
+
+app.param('rid', (req, res, next, rid) => {
+  const session = getRoundtable(req.echoesSession, rid);
+  if (!session) return res.status(404).json({ error: '这一席已经散了' });
+  const personas = (session.personaIds || []).map(getPersona).filter(Boolean);
+  if (personas.length < 2) return res.status(409).json({ error: '席上的故人已不在故人阁' });
+  req.rt = session;
+  req.rtPersonas = personas;
+  next();
+});
+
+app.get('/api/roundtables', (req, res) => {
+  const sessions = listRoundtables(req.echoesSession).map((meta) => ({
+    ...meta,
+    personaNames: meta.personaIds.map((id) => getPersona(id)?.name).filter(Boolean),
+  }));
+  res.json({ sessions });
+});
+
+app.post('/api/roundtables', (req, res) => {
   const { personaIds, topic } = req.body || {};
   if (!Array.isArray(personaIds) || personaIds.length < 2 || personaIds.length > 3) {
     return res.status(400).json({ error: '请选择两到三位故人' });
   }
-  const personas = [...new Set(personaIds)].map(getPersona).filter(Boolean);
-  if (personas.length !== personaIds.length) return res.status(400).json({ error: '请选择不同的有效人物' });
+  const unique = [...new Set(personaIds)];
+  const personas = unique.map(getPersona).filter(Boolean);
+  if (personas.length !== unique.length) return res.status(400).json({ error: '请选择不同的有效人物' });
   const text = trimmed(topic);
   if (!text || text.length > 400) return res.status(400).json({ error: '请输入 1–400 字的议题' });
+  const session = createRoundtable(req.echoesSession, { personaIds: personas.map((p) => p.id), topic: text });
+  res.status(201).json({ session: decorate(session, personas) });
+});
+
+app.get('/api/roundtables/:rid', (req, res) => {
+  res.json({ session: decorate(req.rt, req.rtPersonas) });
+});
+
+app.delete('/api/roundtables/:rid', (req, res) => {
+  if (busy.has(roundKey(req, req.rt.id))) return res.status(409).json({ error: '他们还在说话' });
+  deleteRoundtable(req.echoesSession, req.rt.id);
+  res.json({ ok: true });
+});
+
+/** 开席、接话、收束共用同一个 SSE 通道；busy 保证一张席同时只有一件事在跑 */
+function roundStream(req, res, handler) {
+  const key = roundKey(req, req.rt.id);
+  if (busy.has(key)) return res.status(409).json({ error: '他们还在说话，等这一句说完' });
+  busy.add(key);
   const { send, close, signal } = sse(res);
-  try {
-    await runRoundtable({ personas, topic: text, emit: send, signal });
-  } catch (error) {
-    if (!signal.aborted) {
+  const persist = (session) => saveRoundtable(req.echoesSession, session);
+  Promise.resolve()
+    .then(() => handler({ send, signal, persist }))
+    .catch((error) => {
+      if (signal.aborted) return;
       console.error('[roundtable]', error.message);
-      send({ type: 'error', message: '圆桌暂时中断。请检查模型配置或网络后重试。' });
-    }
-  } finally {
-    close();
+      send({ type: 'error', message: error.message?.includes('模型') ? '席间暂时接不上话，请稍后再试。' : error.message });
+    })
+    .finally(() => {
+      busy.delete(key);
+      close();
+    });
+}
+
+app.post('/api/roundtables/:rid/opening', (req, res) => {
+  roundStream(req, res, ({ send, signal, persist }) =>
+    runOpening({ session: req.rt, personas: req.rtPersonas, emit: send, signal, persist })
+  );
+});
+
+app.post('/api/roundtables/:rid/turn', (req, res) => {
+  const { text, mode } = req.body || {};
+  const clean = trimmed(text);
+  if (mode !== 'continue' && (!clean || clean.length > 2000)) {
+    return res.status(400).json({ error: '请输入 1–2000 字的话' });
   }
+  roundStream(req, res, ({ send, signal, persist }) =>
+    runTurn({
+      session: req.rt,
+      personas: req.rtPersonas,
+      text: clean,
+      mode: mode === 'continue' ? 'continue' : 'user',
+      emit: send,
+      signal,
+      persist,
+    })
+  );
+});
+
+app.post('/api/roundtables/:rid/summary', (req, res) => {
+  roundStream(req, res, ({ send, signal, persist }) =>
+    runSummary({ session: req.rt, personas: req.rtPersonas, emit: send, signal, persist })
+  );
 });
 
 app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));

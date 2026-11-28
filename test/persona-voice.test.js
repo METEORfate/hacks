@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 process.env.LLM_API_KEY ||= 'test-key';
 const { runChat } = await import('../backend/chat.js');
-const { runRoundtable } = await import('../backend/roundtable.js');
+const { runOpening, runTurn, runSummary, transcript, cutForeignSpeaker } = await import('../backend/roundtable.js');
 const { checkFidelity } = await import('../backend/fidelity.js');
 const { selectDialogues } = await import('../backend/persona-voice.js');
 const { mdSection, thoughtOnly, personaIsModern } = await import('../backend/persona-pack.js');
@@ -109,7 +109,7 @@ test('规则层抓出外语、AI 腔与无端推演', () => {
   assert.equal(good.score, 0);
 });
 
-test('圆桌复用同一套档案，不做字符截断', async (t) => {
+test('圆桌是一席可以插话的对话：开席、接话、收束', async (t) => {
   const other = {
     id: 'other', name: '另一位故人',
     skill: `## 思想结构\n${'判断。'.repeat(1600)}\n\n## 五、认知边界\n\n### 收束标记\n\n- 只知明代以前。`,
@@ -122,17 +122,51 @@ test('圆桌复用同一套档案，不做字符截断', async (t) => {
     t,
     '两条路，各有人走。',
     '须问本心。',
-    '也看看脚下。',
+    '{"speakers":[{"id":"other","replyTo":"user","intent":"回应提问者"}]}',
     '先做眼下这一事。',
-    '各有其说。',
     '两人分歧在价值排序，不在谁不懂。',
   );
+  const personas = [zhuangzi, other];
+  const session = {
+    id: 's1',
+    topic: '该选稳定的工作，还是做喜欢的事？',
+    personaIds: ['zhuangzi', 'other'],
+    messages: [],
+  };
   const events = [];
-  await runRoundtable({ personas: [zhuangzi, other], topic: '该选稳定的工作，还是做喜欢的事？', emit: (e) => events.push(e) });
+  const emit = (event) => events.push(event);
 
-  assert.match(calls[3].messages[0].content, /收束标记/, '长档案末节不应被 slice 掉');
+  await runOpening({ session, personas, emit });
+  assert.equal(session.messages.length, 2, '开席时在席的人各应一声');
+  assert.equal(session.messages[1].replyTo, 'zhuangzi', '后开口的人接前一位的话，不是各说各的');
+  assert.match(calls[1].messages[0].content, /收束标记/, '长档案末节不应被 slice 掉');
   assert.match(calls[0].messages[0].content, /称呼与自称/);
-  assert.equal(events.at(-1).transcript.length, 4);
+
+  await runTurn({ session, personas, text: '可我怕先饿死了。', emit });
+  assert.equal(session.messages.length, 4);
+  assert.equal(session.messages[2].role, 'user');
+  assert.match(calls[2].messages[0].content, /调度者/, '这一轮由调度决定谁接话');
+  assert.match(calls[3].messages[0].content, /接话|席间/, '接话的人要看到席间语境');
+  assert.equal(session.messages[3].personaId, 'other', '按调度结果发言');
+  assert(events.some((e) => e.type === 'plan'), '前端要先知道谁要接话');
+  assert(events.some((e) => e.type === 'delta'), '正文分块下发');
+
+  await runSummary({ session, personas, emit });
+  assert.equal(session.messages.at(-1).role, 'moderator', '收束由用户点，落成一条席间消息');
+});
+
+test('席间上下文：按预算从后往前取，且只留本人台词', () => {
+  const messages = [
+    { role: 'user', text: '我想辞职。' },
+    { role: 'persona', name: '苏轼', text: '先别急。' },
+    { role: 'persona', name: '李白', text: '走吧。' },
+  ];
+  assert.match(transcript(messages), /【提问者】我想辞职/);
+  assert.match(transcript(messages, { budget: 12 }), /【李白】走吧/, '预算只够最后一句时，不能把上下文截成半句');
+  assert(!/苏轼/.test(transcript(messages, { budget: 12 })));
+
+  const leak = '我说一句。\n苏轼：我也说一句。';
+  assert.equal(cutForeignSpeaker(leak, '李白', ['苏轼', '李白']), '我说一句。');
 });
 
 test('档案工具函数：表达 DNA 从思想档案中剥离', () => {

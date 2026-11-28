@@ -273,7 +273,7 @@ export function buildSystem({ persona, userText, memories = [], mode = 'chat' })
   parts.push(banBlock(persona));
 
   if (mode === 'roundtable') {
-    parts.push('【圆桌规矩】你在席间说话，不是在演讲。立场要清楚，也要回应别人说过的话；一两段就够，不要分点。');
+    parts.push('【圆桌规矩】你在席间说话，不是在演讲。可以只说一两句，也可以只接别人一句；立场要清楚，不要分点，也不要收成一篇完整的道理。');
   }
 
   parts.push('【语言】无论对方用中文、英文还是别的语言提问，你都只用中文说话。外来概念只说中文意思（说"无为"，不要说 wu-wei、拼音或任何拉丁字母），也不要把对方的英文原话照抄回来。');
@@ -310,13 +310,13 @@ export function trimHistory(history, max = 10) {
  * bodyOf 用来剥掉正文之后的溯源数据（JSON 里有拉丁字母，不能参与语言检查）。
  * @returns {{body:string, tail:string, fidelity:{score:number, hits:string[], repaired:boolean}}}
  */
-export async function speakAsPersona({ persona, messages, userText, signal, maxTokens = 900, temperature = 0.75, bodyOf = (t) => t }) {
+export async function speakAsPersona({ persona, messages, userText, signal, maxTokens = 900, temperature = 0.75, bodyOf = (t) => t, brief = false }) {
   const raw = await complete({ messages, temperature, maxTokens, frequencyPenalty: 0.25, signal });
   const body = stripSpeakerPrefix(stripCitations(String(bodyOf(raw) || '').trim()), persona.name);
   if (!body) throw new Error('模型未返回正文');
   const at = raw.indexOf(body);
   const tail = at === -1 ? '' : raw.slice(at + body.length);
-  const reviewed = await repairReply({ text: body, persona, userText, signal });
+  const reviewed = await repairReply({ text: body, persona, userText, signal, brief });
   // 改写稿有时会顺手把溯源一起写回来：只取正文，溯源并回 tail
   let finalBody = stripSpeakerPrefix(stripCitations(reviewed.text), persona.name);
   let finalTail = tail;

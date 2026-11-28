@@ -124,7 +124,7 @@ const routes = [
   { re: /^#\/hall$/, view: renderHall },
   { re: /^#\/awaken$/, view: renderAwaken },
   { re: /^#\/chat\/(.+)$/, view: renderChat },
-  { re: /^#\/round$/, view: renderRound },
+  { re: /^#\/round(?:\/.+)?$/, view: renderRound },
 ];
 
 async function router() {
@@ -916,19 +916,43 @@ const TOPICS = [
   'AI 时代，人最该保住的是什么？',
 ];
 
-async function renderRound(_hash, signal) {
+function timeAgo(iso) {
+  const then = new Date(iso || 0).getTime();
+  if (!then) return '';
+  const diff = Math.max(0, Date.now() - then) / 1000;
+  if (diff < 90) return '刚刚';
+  if (diff < 3600) return `${Math.round(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.round(diff / 3600)} 小时前`;
+  return `${Math.round(diff / 86400)} 天前`;
+}
+
+async function renderRound(hash, signal) {
+  const rid = (hash.match(/^#\/round\/(.+)$/) || [])[1];
+  if (rid) return renderTable(decodeURIComponent(rid), signal);
   if (!state.personas.length) await loadPersonas(signal);
   signal.throwIfAborted();
+  await renderSetup(signal);
+}
+
+/* ---------- 开席前：挑人、写议题 ---------- */
+
+async function renderSetup(signal) {
   const picked = new Set(state.invited ? [state.invited] : []);
   state.invited = '';
-  let running = false;
+  let recent = [];
+  try {
+    recent = (await getJSON('/api/roundtables', { signal })).sessions || [];
+  } catch {
+    if (signal.aborted) return;
+  }
+  signal.throwIfAborted();
 
   app.innerHTML = `
   <section class="wrap round-view">
     <div class="page-head" data-mark="席">
       <div class="eyebrow">Roundtable across a thousand years</div>
       <h1>千年圆桌</h1>
-      <p>邀请两至三位故人讨论同一个问题，看看各自的价值判断如何改变答案。</p>
+      <p>请两三位故人入席，写下你的问题，然后坐下来一起聊。他们会自己决定谁接话，你也可以随时插一句。</p>
     </div>
 
     <div class="round-setup">
@@ -955,18 +979,33 @@ async function renderRound(_hash, signal) {
           </div>
         </div>
         <button class="btn btn-ink" id="startRound" style="width:100%;margin-top:16px">开席 →</button>
-        <p style="font-size:11.5px;color:var(--muted);margin-top:10px;line-height:1.8">
-          两轮发言：先各自立论，再互相质疑，最后由主持人指出真正的分歧所在。
+        <p class="table-lede">
+          开席后是一张真正的茶席：他们先各自应一声，之后谁接话由席上的气氛决定。你可以随时开口、@ 某个人，或者只在一旁听他们说。
         </p>
+
+        ${recent.length ? `<div class="recent-rounds">
+          <div class="eyebrow" style="margin-bottom:12px">还没散席</div>
+          ${recent
+            .slice(0, 4)
+            .map(
+              (s) => `<a class="recent-item" href="#/round/${esc(s.id)}">
+                <div class="ri-main">
+                  <div class="ri-topic">${esc(s.topic)}</div>
+                  <div class="ri-meta">${esc((s.personaNames || []).join(' · '))} · ${s.turns} 句 · ${esc(timeAgo(s.updatedAt))}</div>
+                  ${s.preview ? `<div class="ri-preview">${esc(s.preview)}</div>` : ''}
+                </div>
+                <span class="arrow">→</span>
+              </a>`
+            )
+            .join('')}
+        </div>` : ''}
       </div>
     </div>
-
-    <div class="round-transcript" id="transcript"></div>
   </section>`;
 
   $('#pickList').addEventListener('click', (e) => {
     const el = e.target.closest('.pick');
-    if (!el || running) return;
+    if (!el) return;
     const id = el.dataset.id;
     if (picked.has(id)) {
       picked.delete(id);
@@ -981,100 +1020,362 @@ async function renderRound(_hash, signal) {
   document.querySelectorAll('[data-topic]').forEach((b) =>
     b.addEventListener('click', () => {
       $('#topicInput').value = b.dataset.topic;
+      $('#topicInput').focus();
     })
   );
 
-  $('#startRound').addEventListener('click', startRound);
-
-  async function startRound() {
+  const btn = $('#startRound');
+  btn.addEventListener('click', async () => {
     const topic = $('#topicInput').value.trim();
     if (picked.size < 2) return toast('至少请两位故人入席', true);
     if (!topic) return toast('先写一个议题', true);
-    if (running) return;
-
-    running = true;
-    const btn = $('#startRound');
+    if (btn.disabled) return;
     btn.disabled = true;
-    btn.textContent = '论辩中…';
-
-    const box = $('#transcript');
-    /* 开席后收起选人表单：屏幕上只留议题与论辩记录 */
-    const setup = $('.round-setup');
-    if (setup) {
-      setup.insertAdjacentHTML(
-        'beforebegin',
-        `<div class="round-topic-bar" id="roundTopicBar">
-           <span class="rtb-label">议题</span>
-           <span class="rtb-text">${esc(topic)}</span>
-           <button type="button" class="rtb-change" id="changeTopic">改议题</button>
-         </div>`
-      );
-      setup.remove();
-      $('#changeTopic')?.addEventListener('click', () => window.location.reload());
-    }
-    box.innerHTML = `<div class="round-status" id="status"><div class="spinner"></div><span>正在请他们入席…</span></div>`;
-    const bar = $('#roundTopicBar') || box;
-    window.scrollTo({ top: bar.getBoundingClientRect().top + window.scrollY - 84, behavior: 'auto' });
-    const turns = new Map();
-    let current = null;
-
-    const setStatus = (t) => {
-      const s = $('#status span', box);
-      if (s) s.textContent = t;
-    };
-
+    btn.textContent = '正在入席…';
     try {
-      await postStream('/api/roundtable', { personaIds: [...picked], topic }, (ev) => {
-        if (ev.type === 'speaker') {
-          const p = state.personas.find((x) => x.id === ev.id) || { name: ev.name };
-          const key = `${ev.id}-${ev.round}`;
-          const el = document.createElement('div');
-          el.className = `turn${ev.id === 'moderator' ? ' turn-moderator' : ''}`;
-          el.innerHTML = `
-            <div class="turn-head">
-              ${ev.id === 'moderator' ? '<div class="turn-avatar">主</div>' : portrait(p, 'turn-avatar', 'turn-avatar')}
-              <span class="turn-name">${esc(ev.name)}</span>
-              <span class="turn-round">${ev.round === 1 ? '第一轮 · 立论' : ev.round === 2 ? '第二轮 · 回应' : '总结'}</span>
-            </div>
-            <div class="turn-body typing"></div>`;
-          box.appendChild(el);
-          turns.set(key, el.querySelector('.turn-body'));
-          current = key;
-          setStatus(ev.id === 'moderator' ? '主持人正在总结…' : `${ev.name}正在说话…`);
-          el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        } else if (ev.type === 'delta') {
-          const key =
-            ev.id === 'moderator'
-              ? 'moderator-3'
-              : [...turns.keys()].filter((k) => k.startsWith(`${ev.id}-`)).pop();
-          const body = turns.get(key) || turns.get(current);
-          if (body) {
-            body.textContent = ev.replace ? ev.text : body.textContent + ev.text;
-          }
-        } else if (ev.type === 'turn_end') {
-          const el = turns.get(`${ev.id}-${ev.round}`);
-          el?.classList.remove('typing');
-        } else if (ev.type === 'done') {
-          turns.forEach((el) => el.classList.remove('typing'));
-          $('#status', box)?.remove();
-        }
-      }, signal);
-      btn.textContent = '再开一席';
-    } catch (e) {
+      const data = await getJSON('/api/roundtables', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ personaIds: [...picked], topic }),
+        signal,
+      });
+      location.hash = `#/round/${data.session.id}`;
+    } catch (error) {
       if (signal.aborted) return;
-      turns.forEach((el) => el.classList.remove('typing'));
-      $('#status', box)?.remove();
-      const error = document.createElement('p');
-      error.className = 'error-box';
-      error.textContent = e.message;
-      box.appendChild(error);
-      btn.textContent = '重试圆桌';
-    } finally {
-      running = false;
       btn.disabled = false;
+      btn.textContent = '开席 →';
+      toast(error.message, true);
+    }
+  });
+}
+
+/* ---------- 席上：一场可以随时插话的群聊 ---------- */
+
+async function renderTable(rid, signal) {
+  let session;
+  try {
+    session = (await getJSON(`/api/roundtables/${encodeURIComponent(rid)}`, { signal })).session;
+  } catch (error) {
+    if (signal.aborted) return;
+    app.innerHTML = `<section class="wrap" style="padding:130px 0;text-align:center">
+      <div class="eyebrow">千年圆桌</div>
+      <h1 style="font-family:var(--serif);font-size:34px;margin:16px 0 12px">这一席已经散了</h1>
+      <p style="color:var(--muted);font-size:13.5px;line-height:1.9">${esc(error.message)}</p>
+      <p style="margin-top:26px"><a class="btn btn-ink" href="#/round">重新开一席 →</a></p>
+    </section>`;
+    return;
+  }
+  signal.throwIfAborted();
+
+  const personas = session.personas || [];
+  const byId = new Map(personas.map((p) => [p.id, p]));
+  const api = (path) => `/api/roundtables/${encodeURIComponent(session.id)}${path}`;
+  const names = personas.map((p) => p.name);
+
+  app.innerHTML = `
+  <div class="chat-view round-chat">
+    <aside class="chat-side table-side" id="tableSide">
+      <div>
+        <div class="eyebrow">千年圆桌</div>
+        <div class="table-topic" id="tableTopic">${esc(session.topic)}</div>
+      </div>
+      <div class="side-block">
+        <h5><span>在席</span><span>${personas.length} 位</span></h5>
+        <div class="seat-list">
+          ${personas
+            .map(
+              (p) => `<a class="seat" href="#/chat/${encodeURIComponent(p.id)}">
+                ${portrait(p, 'seat-face', 'seat-initial')}
+                <div>
+                  <div class="seat-name">${esc(p.name)}</div>
+                  <div class="seat-sub">${esc(p.dynasty || '')} · ${esc(p.title || '')}</div>
+                </div>
+              </a>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <div class="side-block">
+        <h5><span>这一席</span></h5>
+        <div class="table-acts">
+          <a class="btn btn-sm btn-ghost" href="#/round">另开一席</a>
+          <button class="btn btn-sm btn-ghost" id="dropRound">散席</button>
+        </div>
+      </div>
+      <div class="side-block">
+        <h5><span>怎么聊</span></h5>
+        <p class="table-tip">
+          直接说话就行，他们会自己决定谁接、说几句。想点某个人就 @ 他；想只听他们说，就按「让他们再聊两句」。吵到一处时，可以请主持人收束一次。
+        </p>
+      </div>
+    </aside>
+
+    <section class="chat-main">
+      <div class="chat-top">
+        <div class="who"><span class="dot-live"></span>千年圆桌 <small>${esc(names.join(' · '))}</small></div>
+        <div class="chat-tools">
+          <button class="btn btn-sm btn-ghost" id="nudge"><span class="lbl-long">让他们再聊两句</span><span class="lbl-short">再聊两句</span></button>
+          <button class="btn btn-sm btn-ghost" id="summon"><span class="lbl-long">请主持人收束</span><span class="lbl-short">收束</span></button>
+          <button class="btn btn-sm btn-ghost mobile-chat-side" id="showTableSide" aria-expanded="false" aria-controls="tableSide">席面</button>
+        </div>
+      </div>
+      <div class="thread" id="thread"><div class="thread-inner" id="threadInner"></div></div>
+      <div class="composer">
+        <div class="composer-inner">
+          <div class="starters" id="mentionRow">
+            ${personas.map((p) => `<button class="starter" data-mention="${esc(p.name)}">@${esc(p.name)}</button>`).join('')}
+          </div>
+          <textarea id="rtInput" rows="1" maxlength="2000" aria-label="插一句话" placeholder="插一句，或者 @ 一个人…"></textarea>
+          <div class="composer-row">
+            <div class="composer-hint">
+              <span>他们自己决定谁接话 · Enter 发送<span class="hide-narrow"> · Shift+Enter 换行</span></span>
+            </div>
+            <button class="send-btn" id="rtSend" aria-label="发送" title="发送">↑</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>`;
+
+  document.body.classList.add('is-chat');
+  syncNavHeight();
+
+  const inner = $('#threadInner');
+  const thread = $('#thread');
+  const input = $('#rtInput');
+  const sendBtn = $('#rtSend');
+  const nudge = $('#nudge');
+  const summon = $('#summon');
+  const mentionRow = $('#mentionRow');
+  let busy = false;
+
+  const scroll = () => requestAnimationFrame(() => {
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  });
+
+  const toName = (id) => (id && id !== 'user' ? byId.get(id)?.name || '' : '');
+
+  function personaEl(id, name, replyTo) {
+    const p = byId.get(id) || { name: name || '故人' };
+    const el = document.createElement('div');
+    el.className = 'rt-msg';
+    const to = toName(replyTo);
+    el.innerHTML = `${portrait(p, 'rt-face', 'rt-initial')}
+      <div class="rt-col">
+        <div class="rt-name">${esc(name || p.name || '故人')}${to ? `<span class="rt-to">接 ${esc(to)}</span>` : ''}</div>
+        <div class="rt-bubble typing"></div>
+      </div>`;
+    return el;
+  }
+
+  function moderatorEl() {
+    const el = document.createElement('div');
+    el.className = 'rt-msg rt-moderator';
+    el.innerHTML = `<div class="rt-face">主</div>
+      <div class="rt-col">
+        <div class="rt-name">主持人<span class="rt-to">收束</span></div>
+        <div class="rt-bubble typing"></div>
+      </div>`;
+    return el;
+  }
+
+  function appendMessage(m) {
+    if (m.role === 'user') {
+      const el = document.createElement('div');
+      el.className = 'msg msg-user';
+      el.innerHTML = '<div class="who-line">你</div><div class="bubble"></div>';
+      el.querySelector('.bubble').textContent = m.text;
+      inner.appendChild(el);
+    } else if (m.role === 'moderator') {
+      const el = moderatorEl();
+      el.querySelector('.rt-bubble').classList.remove('typing');
+      el.querySelector('.rt-bubble').textContent = m.text;
+      inner.appendChild(el);
+    } else {
+      const el = personaEl(m.personaId, m.name, m.replyTo);
+      el.querySelector('.rt-bubble').classList.remove('typing');
+      el.querySelector('.rt-bubble').textContent = m.text;
+      inner.appendChild(el);
+    }
+    scroll();
+  }
+
+  function renderMessages(list) {
+    inner.innerHTML = '';
+    (list || []).forEach(appendMessage);
+    if (!list || !list.length) {
+      inner.innerHTML = `<div class="chat-empty">
+        <div class="big">${esc(names.join(' · '))}</div>
+        <p>茶刚沏上，他们还在彼此打量。</p>
+      </div>`;
     }
   }
+
+  function statusEl(text) {
+    const el = document.createElement('div');
+    el.className = 'round-status rt-status';
+    el.innerHTML = `<div class="spinner"></div><span>${esc(text)}</span>`;
+    inner.appendChild(el);
+    scroll();
+    return el;
+  }
+
+  function setControls() {
+    sendBtn.disabled = busy;
+    nudge.disabled = busy;
+    summon.disabled = busy;
+    sendBtn.title = busy ? '他们还在说话' : '发送';
+  }
+
+  /** 一次请求：本地先回显用户消息，再按 SSE 事件逐条长出故人的话 */
+  async function run(path, body) {
+    if (busy) return;
+    busy = true;
+    setControls();
+    const empty = inner.querySelector('.chat-empty');
+    if (empty) empty.remove();
+    if (body?.text) appendMessage({ role: 'user', text: body.text });
+    const status = statusEl('席间安静了一下…');
+    const turns = new Map();
+
+    try {
+      await postStream(
+        api(path),
+        body || {},
+        (ev) => {
+          if (ev.type === 'thinking' && !turns.size) {
+            status.querySelector('span').textContent = '席间安静了一下…';
+          } else if (ev.type === 'plan') {
+            const who = (ev.speakers || []).map((s) => s.name).filter(Boolean).join('、');
+            if (who) status.querySelector('span').textContent = `${who} 正要接话…`;
+          } else if (ev.type === 'turn') {
+            status.remove();
+            const el = ev.id === 'moderator' ? moderatorEl() : personaEl(ev.id, ev.name, ev.replyTo);
+            inner.appendChild(el);
+            turns.set(ev.turnId, el.querySelector('.rt-bubble'));
+            scroll();
+          } else if (ev.type === 'delta') {
+            const bubble = turns.get(ev.turnId);
+            if (bubble) {
+              bubble.textContent = ev.replace ? ev.text : bubble.textContent + ev.text;
+              scroll();
+            }
+          } else if (ev.type === 'turn_end') {
+            turns.get(ev.turnId)?.classList.remove('typing');
+          } else if (ev.type === 'done') {
+            session = ev.session || session;
+          }
+        },
+        signal
+      );
+    } catch (error) {
+      if (signal.aborted) return;
+      status.remove();
+      turns.forEach((bubble) => {
+        bubble.classList.remove('typing');
+      });
+      toast(error.message, true);
+      await resync(error.message, body);
+    } finally {
+      status.remove();
+      busy = false;
+      setControls();
+      if (!signal.aborted) {
+        scroll();
+        if (window.matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  /** 中途失败时，以服务端为准重画，避免本地和存盘不一致 */
+  async function resync(message, body) {
+    try {
+      const fresh = (await getJSON(api(''), { signal })).session;
+      session = fresh;
+      const list = fresh.messages || [];
+      const last = list[list.length - 1];
+      const pending = body?.text && !(last && last.role === 'user' && last.text === body.text);
+      renderMessages(list);
+      if (pending) input.value = body.text;
+      if (message) {
+        const box = document.createElement('div');
+        box.className = 'error-box';
+        box.innerHTML = `<span>${esc(message)}</span><button class="btn btn-sm" id="rtRetry">再试一次</button>`;
+        inner.appendChild(box);
+        box.querySelector('#rtRetry').addEventListener('click', () => {
+          box.remove();
+          if (pending) input.value = body.text;
+          if (pending) return toast('把刚才的话再发一次', false);
+          run('/turn', { mode: 'continue' });
+        });
+        scroll();
+      }
+    } catch {
+      /* 连不上就先保持原样 */
+    }
+    setControls();
+  }
+
+  const fire = () => {
+    if (busy) return;
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    input.style.height = 'auto';
+    run('/turn', { text, mode: 'user' });
+  };
+
+  input.addEventListener('input', () => {
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 150)}px`;
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      fire();
+    }
+  });
+  sendBtn.addEventListener('click', fire);
+
+  mentionRow.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-mention]');
+    if (!btn || busy) return;
+    const name = btn.dataset.mention;
+    const at = input.selectionStart ?? input.value.length;
+    const before = input.value.slice(0, at);
+    const insert = /@$/.test(before) ? `${name} ` : `@${name} `;
+    input.value = before + insert + input.value.slice(input.selectionEnd ?? at);
+    input.focus();
+    input.selectionStart = input.selectionEnd = at + insert.length;
+  });
+
+  nudge.addEventListener('click', () => run('/turn', { mode: 'continue' }));
+  summon.addEventListener('click', () => run('/summary', {}));
+
+  $('#showTableSide').addEventListener('click', (event) => {
+    const opened = $('.round-chat').classList.toggle('show-chat-side');
+    event.currentTarget.setAttribute('aria-expanded', String(opened));
+  });
+
+  $('#dropRound').addEventListener('click', async () => {
+    if (!confirm('散席会删掉这一席的全部对话，确定吗？')) return;
+    try {
+      await getJSON(api(''), { method: 'DELETE', signal });
+      location.hash = '#/round';
+    } catch (error) {
+      if (!signal.aborted) toast(error.message, true);
+    }
+  });
+
+  renderMessages(session.messages);
+  setControls();
+
+  // 空席：先让他们开口，之后就是一场真正的群聊
+  if (!session.messages.length) {
+    await run('/opening', {});
+  }
 }
+
 
 /* ---------------- 启动 ---------------- */
 
