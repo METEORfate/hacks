@@ -9,3 +9,4 @@ backend/data/
 .workbuddy/
 assets/source/
 .e2e-*.mjs
+.screenshots/
