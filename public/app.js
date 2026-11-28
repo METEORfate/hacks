@@ -163,6 +163,34 @@ async function renderHome(_hash, signal) {
     </div>
   </section>
 
+  <section class="wrap section diff-section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">同一问题 · 三种回答</div>
+        <h2>分歧不在答案，在价值排序</h2>
+      </div>
+      <a class="btn btn-sm" href="#/round">让他们同席辩论 →</a>
+    </div>
+    <div class="diff-strip">
+      <div class="diff-card" style="--accent:#A98B5D">
+        <div class="diff-who">苏轼</div>
+        <p class="diff-line">先安身，再安心。高薪若换来时间与底气，它便是理想的地基。</p>
+        <p class="diff-note">他先问：这份钱能不能养活你想做的事？</p>
+      </div>
+      <div class="diff-card" style="--accent:#B23A2F">
+        <div class="diff-who">李白</div>
+        <p class="diff-line">先问值不值得低头。若高薪要拿尊严换，他会走。</p>
+        <p class="diff-note">他先问：这份钱会不会让你忘了自己本可以不弯？</p>
+      </div>
+      <div class="diff-card" style="--accent:#3E4A46">
+        <div class="diff-who">王阳明</div>
+        <p class="diff-line">先问此心安不安。不安的选择，先停，不必急着找理由。</p>
+        <p class="diff-note">他先问：去掉薪水和别人的眼光，你还愿意做吗？</p>
+      </div>
+    </div>
+    <p class="diff-footnote">以上为基于人物思想档案的 AI 推演，用于展示价值排序差异，不作为史料引用。</p>
+  </section>
+
   <section class="wrap section">
     <div class="section-head">
       <div>
@@ -372,6 +400,10 @@ async function startDistill(name, quick, signal) {
   </div>`;
   wakeBtn.disabled = true;
   wakeBtn.textContent = '唤醒中…';
+  const nameInput = $('#nameInput');
+  const modeButtons = document.querySelectorAll('#modeSwitch button');
+  if (nameInput) nameInput.disabled = true;
+  modeButtons.forEach((b) => (b.disabled = true));
   root.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
   const startedAt = performance.now();
@@ -418,6 +450,8 @@ async function startDistill(name, quick, signal) {
     clearInterval(timer);
     wakeBtn.disabled = false;
     wakeBtn.textContent = '唤醒 →';
+    if (nameInput) nameInput.disabled = false;
+    modeButtons.forEach((b) => (b.disabled = false));
   }
 
   function showError(msg) {
@@ -504,7 +538,7 @@ async function renderChat(hash, signal) {
           <a class="btn btn-sm btn-ghost" href="#/hall">故人阁</a>
         </div>
       </div>
-      <div class="thread" id="thread"><div class="thread-inner" id="threadInner"></div></div>
+      <div class="thread" id="thread"><div class="thread-inner" id="threadInner" aria-live="polite"></div></div>
       <div class="composer">
         <div class="composer-inner">
           <div class="starters" id="starters"></div>
