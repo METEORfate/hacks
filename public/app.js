@@ -664,7 +664,7 @@ async function renderChat(hash, signal) {
         { personaId: p.id, message: text, memoryEnabled: memoryToggle.checked },
         (ev) => {
           if (ev.type === 'delta') {
-            acc += ev.text;
+            acc = ev.replace ? ev.text : acc + ev.text;
             bubble.textContent = acc;
             scrollThread();
           } else if (ev.type === 'sources') {
@@ -873,7 +873,7 @@ async function renderRound(_hash, signal) {
               : [...turns.keys()].filter((k) => k.startsWith(`${ev.id}-`)).pop();
           const body = turns.get(key) || turns.get(current);
           if (body) {
-            body.textContent += ev.text;
+            body.textContent = ev.replace ? ev.text : body.textContent + ev.text;
           }
         } else if (ev.type === 'turn_end') {
           const el = turns.get(`${ev.id}-${ev.round}`);

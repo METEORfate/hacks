@@ -31,11 +31,12 @@ async function request(body, signal) {
 }
 
 /** 流式调用，逐 token 回调，返回完整文本 */
-export async function stream({ messages, temperature = 0.7, maxTokens = 1600, onToken, signal }) {
-  const res = await request(
-    { messages, temperature, max_tokens: maxTokens, stream: true },
-    signal
-  );
+export async function stream({ messages, temperature = 0.7, maxTokens = 1600, frequencyPenalty, presencePenalty, onToken, signal }) {
+  const body = { messages, temperature, max_tokens: maxTokens, stream: true };
+  // 轻微的频率惩罚可压掉模型反复搬同一套句式（"不是…而是…"这类），不改变人物风格
+  if (typeof frequencyPenalty === 'number') body.frequency_penalty = frequencyPenalty;
+  if (typeof presencePenalty === 'number') body.presence_penalty = presencePenalty;
+  const res = await request(body, signal);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
