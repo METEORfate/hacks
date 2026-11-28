@@ -17,6 +17,7 @@
   --shadow-md: 0 18px 40px -24px rgba(28, 25, 23, 0.35);
   --shadow-lg: 0 40px 90px -50px rgba(28, 25, 23, 0.5);
   --radius: 2px;
+  --nav-h: 81px; /* 由 app.js 根据导航实际高度同步，避免写死数值 */
 }
 
 * { box-sizing: border-box; }
@@ -707,13 +708,21 @@ p { margin: 0; }
 }
 
 /* ---------- 对话页 ---------- */
+/* 对话页是「整屏应用视图」：页面本身不滚动，只有对话流内部滚动。
+   否则输入框会被撑到页面深处、被页脚盖住（点不上、选不中）。 */
+body.is-chat { overflow: hidden; }
+body.is-chat .footer { display: none; }
+
 .chat-view {
   display: grid;
   grid-template-columns: 292px 1fr;
+  grid-template-rows: minmax(0, 1fr); /* 关键：行高可收缩，否则内容把 100vh 撑爆 */
   gap: 0;
   max-width: 1280px;
   margin: 0 auto;
-  height: calc(100vh - 67px);
+  height: calc(100vh - var(--nav-h));
+  height: calc(100dvh - var(--nav-h));
+  overflow: hidden;
 }
 .chat-side {
   border-right: 1px solid var(--line);
@@ -786,7 +795,7 @@ p { margin: 0; }
 .mem-item .x:hover { color: var(--cinnabar); }
 .mem-empty { font-size: 12px; color: var(--muted); line-height: 1.8; }
 
-.chat-main { display: flex; flex-direction: column; min-width: 0; background: rgba(255, 255, 255, 0.12); }
+.chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: rgba(255, 255, 255, 0.12); }
 .chat-top {
   display: flex;
   align-items: center;
@@ -804,6 +813,7 @@ p { margin: 0; }
 
 .thread {
   flex: 1;
+  min-height: 0; /* 允许在 flex 布局里收缩，滚动交给自身 */
   overflow-y: auto;
   padding: 40px 34px 20px;
   display: flex;
@@ -903,7 +913,7 @@ p { margin: 0; }
   line-height: 1.7;
 }
 
-.composer { padding: 14px 34px 26px; }
+.composer { flex: none; padding: 14px 34px 26px; }
 .composer-inner {
   max-width: 720px;
   margin: 0 auto;
@@ -1202,9 +1212,9 @@ p { margin: 0; }
   .hero-art { max-width: 380px; justify-self: start; }
   .persona-grid { grid-template-columns: repeat(2, 1fr); }
   .round-setup { grid-template-columns: 1fr; }
-  .chat-view { grid-template-columns: 1fr; height: auto; }
+  .chat-view { grid-template-columns: 1fr; grid-template-rows: none; height: auto; overflow: visible; }
   .chat-side { display: none; }
-  .chat-main { height: calc(100vh - 67px); }
+  .chat-main { height: calc(100vh - var(--nav-h)); height: calc(100dvh - var(--nav-h)); }
 }
 @media (max-width: 720px) {
   .wrap, .footer-inner { padding: 0 22px; }
@@ -1253,7 +1263,7 @@ p { margin: 0; }
 
 @media (max-width: 1080px) {
   .chat-view { position: relative; }
-  .chat-main { height: calc(100dvh - 67px); }
+  .chat-main { height: calc(100vh - var(--nav-h)); height: calc(100dvh - var(--nav-h)); }
   .mobile-chat-side { display: inline-flex; }
   .show-chat-side .chat-side {
     display: flex;
