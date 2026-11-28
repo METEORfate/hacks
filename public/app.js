@@ -489,8 +489,8 @@ async function renderChat(hash, signal) {
           <textarea id="input" rows="1" maxlength="2000" aria-label="对话消息" placeholder="写下你想问的问题…"></textarea>
           <div class="composer-row">
             <div class="composer-hint">
-              <label class="toggle-mem" title="开启后，他会记住与你有关的事">
-                <input type="checkbox" id="memToggle" checked /><span class="sw"></span>允许他记住我
+              <label class="toggle-mem" title="开启后，可从你发送的消息提取长期记忆">
+                <input type="checkbox" id="memToggle" /><span class="sw"></span>允许保存长期记忆
               </label>
               <span>Enter 发送 · Shift+Enter 换行</span>
             </div>
