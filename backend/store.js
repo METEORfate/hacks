@@ -47,7 +47,9 @@ export function loadPresetPersonas() {
       const skillPath = path.join(dir, 'SKILL.md');
       const skill = fs.existsSync(skillPath) ? fs.readFileSync(skillPath, 'utf8') : '';
       const refs = readJSON(path.join(dir, 'references.json'), []);
-      return { ...meta, id: meta.id || d.name, skill, references: refs, source: 'preset' };
+      // voice.json 是手写的口吻档案（含语气示范与反例），比 SKILL.md 里的形容词更能约束模型
+      const style = readJSON(path.join(dir, 'voice.json')) || meta.style;
+      return { ...meta, id: meta.id || d.name, skill, style, references: refs, source: 'preset' };
     })
     .filter(Boolean);
 }

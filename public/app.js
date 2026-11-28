@@ -79,6 +79,14 @@ const portrait = (p, cls = '', initialClass = '') => {
 
 /* ---------------- 路由 ---------------- */
 
+/** 同步导航栏真实高度，供对话页计算整屏高度（避免写死 67px 导致溢出错位） */
+function syncNavHeight() {
+  const nav = $('#nav');
+  if (nav) document.documentElement.style.setProperty('--nav-h', `${nav.getBoundingClientRect().height}px`);
+}
+syncNavHeight();
+window.addEventListener('resize', syncNavHeight);
+
 const routes = [
   { re: /^#?\/?$/, view: renderHome },
   { re: /^#\/hall$/, view: renderHall },
@@ -101,15 +109,18 @@ async function router() {
   const key = hash.startsWith('#/hall') ? 'hall' : hash.startsWith('#/round') ? 'round' : hash.startsWith('#/awaken') ? 'awaken' : '';
   if (key) $(`[data-nav="${key}"]`)?.classList.add('active');
   app.innerHTML = '<div class="page-loading" role="status" aria-label="正在加载"><i></i><i></i><i></i></div>';
+  document.body.classList.remove('is-chat');
   window.scrollTo({ top: 0 });
   try {
     await hit.view(hash, signal);
   } catch (e) {
     if (signal.aborted) return;
+    document.body.classList.remove('is-chat');
     app.innerHTML = `<div class="wrap"><div class="error-box" style="margin-top:80px">
       <span>页面加载失败：${esc(e.message)}</span>
       <button class="btn btn-sm" onclick="location.reload()">重新加载</button></div></div>`;
   }
+  syncNavHeight();
 }
 
 async function loadPersonas(signal) {
@@ -500,8 +511,8 @@ async function renderChat(hash, signal) {
           <textarea id="input" rows="1" maxlength="2000" aria-label="对话消息" placeholder="写下你想问的问题…"></textarea>
           <div class="composer-row">
             <div class="composer-hint">
-              <label class="toggle-mem" title="开启后，他会记住与你有关的事">
-                <input type="checkbox" id="memToggle" checked /><span class="sw"></span>允许他记住我
+              <label class="toggle-mem" title="开启后，可从你发送的消息提取长期记忆">
+                <input type="checkbox" id="memToggle" /><span class="sw"></span>允许保存长期记忆
               </label>
               <span>Enter 发送 · Shift+Enter 换行</span>
             </div>
@@ -511,6 +522,10 @@ async function renderChat(hash, signal) {
       </div>
     </section>
   </div>`;
+
+  // 对话页锁滚动、隐藏页脚，作为整屏应用视图呈现
+  document.body.classList.add('is-chat');
+  syncNavHeight();
 
   let memories = p.memory || [];
   const memoryBox = $('#memList');
@@ -550,6 +565,12 @@ async function renderChat(hash, signal) {
   const sendBtn = $('#sendBtn');
   const memoryToggle = $('#memToggle');
   const clearBtn = $('#clearChats');
+  // 点击输入框周围的留白也能聚焦，避免点到边框/内边距时「没反应」
+  $('.composer-inner').addEventListener('mousedown', (e) => {
+    if (e.target.closest('button, label, input, textarea, a')) return;
+    e.preventDefault();
+    input.focus();
+  });
   input.addEventListener('input', () => {
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
@@ -654,7 +675,7 @@ async function renderChat(hash, signal) {
         { personaId: p.id, message: text, memoryEnabled: memoryToggle.checked },
         (ev) => {
           if (ev.type === 'delta') {
-            acc += ev.text;
+            acc = ev.replace ? ev.text : acc + ev.text;
             bubble.textContent = acc;
             scrollThread();
           } else if (ev.type === 'sources') {
@@ -688,7 +709,11 @@ async function renderChat(hash, signal) {
       busy = false;
       sendBtn.disabled = false;
       clearBtn.disabled = false;
-      if (!signal.aborted) scrollThread();
+      if (!signal.aborted) {
+        scrollThread();
+        // 回复结束后回焦输入框，方便连续追问（触屏设备不主动唤起键盘）
+        if (window.matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true });
+      }
     }
   }
   function drawMemory() {
@@ -876,7 +901,7 @@ async function renderRound(_hash, signal) {
               : [...turns.keys()].filter((k) => k.startsWith(`${ev.id}-`)).pop();
           const body = turns.get(key) || turns.get(current);
           if (body) {
-            body.textContent += ev.text;
+            body.textContent = ev.replace ? ev.text : body.textContent + ev.text;
           }
         } else if (ev.type === 'turn_end') {
           const el = turns.get(`${ev.id}-${ev.round}`);

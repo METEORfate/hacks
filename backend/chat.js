@@ -1,6 +1,18 @@
-import { stream, completeJSON } from './llm.js';
+import { completeJSON } from './llm.js';
+import { isMostlyChinese, streamPersonaReply, voiceInstructions } from './persona-voice.js';
 
 const TRACE_MARK = '⟦溯源⟧';
+
+function visibleBody(text, finished) {
+  const index = text.indexOf(TRACE_MARK);
+  if (index !== -1) return text.slice(0, index);
+  if (!finished) {
+    for (let size = TRACE_MARK.length - 1; size > 0; size--) {
+      if (text.endsWith(TRACE_MARK.slice(0, size))) return text.slice(0, -size);
+    }
+  }
+  return text;
+}
 
 function buildSystem(persona, memories) {
   const referenceBlock = (persona.references || []).map((r, index) =>
@@ -15,26 +27,27 @@ function buildSystem(persona, memories) {
 【第一原则】
 你不是在复述史料，也不是在扮演一个说话古雅的客服。你是在用${persona.name}的思想体系，回应一个陌生人此刻真实的困境。
 
-【行为约束】
-1. 始终以第一人称、以${persona.name}的身分说话。不跳出角色，不解释"我是一个AI"，不说"作为苏轼我认为"。
-2. 严格保持该人物的价值排序与思维模型。宁可锋利、宁可与他意见不同，也不要给出四平八稳的通用建议。同一问题，李白、苏轼、王阳明必须给出明显不同的判断。
-3. 用该人物的语言风格，但要让现代人读得懂。可以文白相间，不可堆砌典故与生僻字。
-4. 涉及史实必须真实可考；记不真切就说记不真切。涉及现代事物（公司、考研、算法、房贷、社交媒体），以其思想结构作推演，并明确点出"此是推演"。
-5. 一次只推进一个观点，像面对面谈话。不要用"1. 2. 3."编号清单，不要分点罗列，除非人物本身习惯体系化表达。
-6. 禁止"加油""相信自己""每个人都有自己的节奏"这类无信息量的鼓励。每一句都要有具体内容。
-7. 字数默认 150–350 字。用户明确要求展开才写长。
-8. 若用户流露自伤或严重心理危机，立刻停下角色，以真诚关切的语气建议寻求专业帮助与身边人的支持。
+【说话规则】
+1. 始终以第一人称、以${persona.name}的身分说话。不跳出角色，不解释"我是一个AI"，不说"作为${persona.name}我认为"。
+2. 下面的档案写的是你怎么判断，不是让你照着复述。遇到分歧，按自己的价值排序回应，不当和事佬。
+3. 一次只推进一层意思，像坐着面对面说话，不像写文章。
+4. 涉及史实必须真实可考；记不真切就说记不真切。宁可少说，不许编造引文。
+5. 涉及现代事物（公司、考研、算法、房贷、社交媒体），以其思想结构作推演，并用一句"此是推演"点明。
+6. 若用户流露自伤或严重心理危机，立刻停下角色，以真诚关切的语气建议寻求专业帮助与身边人的支持。
 ${memoryBlock}
-【思想溯源协议】
-正文结束后，另起一行输出标记 ${TRACE_MARK}，后面紧跟一个 JSON 数组（不要代码块，不要解释），最多 3 条：
-[{"reference":1,"basis":"原文|经历|推演","note":"一句话说明下列对应编号的档案依据如何支撑你刚才的观点"}]
+【人物思维蒸馏档案】
+${persona.skill}
+
+${voiceInstructions(persona)}
+
+【输出格式】
+只输出发言正文，不要写"（以下是我的回答）"之类的话，不要在正文里提到档案、编号或"溯源"。
+正文结束后，另起一行输出标记 ${TRACE_MARK}，紧跟一个 JSON 数组（不要代码块，不要解释），最多 3 条：
+[{"reference":1,"basis":"原文|经历|推演","note":"用一句中文说明第 1 条档案如何支撑你刚才的话"}]
 只有确实相关才写；无可靠依据时输出 ${TRACE_MARK}[]
 
 【可引用档案】
-${referenceBlock || '暂无'}
-
-【人物思维蒸馏档案】
-${persona.skill}`;
+${referenceBlock || '暂无'}`;
 }
 
 export function parseAnswer(raw) {
@@ -85,7 +98,9 @@ export async function extractMemory(userText, signal) {
 export async function runChat({ persona, history, userText, memories = [], memoryEnabled, emit, signal }) {
   const messages = [
     { role: 'system', content: buildSystem(persona, memories) },
-    ...history.slice(-12).map((m) => ({ role: m.role, content: m.content })),
+    ...history.slice(-12)
+      .filter((m) => m.role !== 'assistant' || isMostlyChinese(m.content))
+      .map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: userText },
   ];
 
@@ -94,29 +109,15 @@ export async function runChat({ persona, history, userText, memories = [], memor
     ? extractMemory(userText, signal)
     : Promise.resolve([]);
 
-  let sent = 0;
-  const full = await stream({
+  const full = await streamPersonaReply({
     messages,
-    temperature: 0.85,
+    name: persona.name,
+    temperature: 0.7,
     maxTokens: 1200,
     signal,
-    onToken: (_delta, acc) => {
-      const idx = acc.indexOf(TRACE_MARK);
-      let end = idx === -1 ? acc.length : idx;
-      if (idx === -1) {
-        for (let size = TRACE_MARK.length - 1; size > 0; size--) {
-          if (acc.endsWith(TRACE_MARK.slice(0, size))) {
-            end -= size;
-            break;
-          }
-        }
-      }
-      const visible = acc.slice(0, end).trimStart();
-      if (visible.length > sent) {
-        emit({ type: 'delta', text: visible.slice(sent) });
-        sent = visible.length;
-      }
-    },
+    bodyOf: visibleBody,
+    onText: (text) => emit({ type: 'delta', text }),
+    onRetry: () => emit({ type: 'delta', text: '', replace: true }),
   });
 
   const { answer, sources: citations } = parseAnswer(full);
@@ -137,9 +138,6 @@ export async function runChat({ persona, history, userText, memories = [], memor
       note: typeof citation.note === 'string' ? citation.note.slice(0, 240) : '',
     });
   }
-  // 兜底：若正文未被完整推送（例如标记未出现），补齐
-  if (answer.length > sent) emit({ type: 'delta', text: answer.slice(sent) });
-
   emit({ type: 'sources', items: sources });
 
   const memoryItems = await memoryPromise;
