@@ -70,7 +70,7 @@ async function postStream(url, body, onEvent, signal) {
 
 const portrait = (p, cls = '', initialClass = '') => {
   const initial = (p.name || '故').slice(0, 1);
-  if (/^\/assets\/persona-(?:sushi|libai|wangyangming)\.jpg$/.test(p.portrait || '')) {
+  if (/^\/assets\/persona-[a-z0-9-]+\.(?:jpg|jpeg|png|webp)$/i.test(p.portrait || '')) {
     return `<div class="${cls}"><div class="${initialClass}">${esc(initial)}</div>
       <img src="${esc(p.portrait)}" alt="${esc(p.name)}" loading="lazy" onerror="this.remove()" /></div>`;
   }
@@ -100,7 +100,7 @@ async function router() {
   document.querySelectorAll('.nav-links a').forEach((a) => a.classList.remove('active'));
   const key = hash.startsWith('#/hall') ? 'hall' : hash.startsWith('#/round') ? 'round' : hash.startsWith('#/awaken') ? 'awaken' : '';
   if (key) $(`[data-nav="${key}"]`)?.classList.add('active');
-  app.innerHTML = '';
+  app.innerHTML = '<div class="page-loading" role="status" aria-label="正在加载"><i></i><i></i><i></i></div>';
   window.scrollTo({ top: 0 });
   try {
     await hit.view(hash, signal);
@@ -340,6 +340,10 @@ async function startDistill(name, quick, signal) {
   const root = $('#ritualRoot');
   root.innerHTML = `
   <div class="ritual">
+    <div class="ritual-head">
+      <span>正在唤醒 ${esc(name)}</span>
+      <span class="ritual-timer" id="ritualTimer">0.0 秒</span>
+    </div>
     <div class="ritual-body">
       <div class="stage-list">${STAGES.map(
         (s) => `<div class="stage" data-stage="${s.key}">
@@ -358,6 +362,12 @@ async function startDistill(name, quick, signal) {
   wakeBtn.disabled = true;
   wakeBtn.textContent = '唤醒中…';
   root.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+  const startedAt = performance.now();
+  const timer = setInterval(() => {
+    const el = $('#ritualTimer');
+    if (el) el.textContent = `${((performance.now() - startedAt) / 1000).toFixed(1)} 秒`;
+  }, 100);
 
   const noteEl = $('#noteStream');
   let noteOpen = false;
@@ -394,6 +404,7 @@ async function startDistill(name, quick, signal) {
   } catch (e) {
     if (!signal.aborted) showError(e.message);
   } finally {
+    clearInterval(timer);
     wakeBtn.disabled = false;
     wakeBtn.textContent = '唤醒 →';
   }
@@ -587,7 +598,7 @@ async function renderChat(hash, signal) {
 
   function renderSources(wrap, sources) {
     const bar = wrap.querySelector('.trace-bar');
-    bar.innerHTML = '';
+    bar.innerHTML = `<span class="trace-label">思想溯源 · ${sources.length} 条</span>`;
     sources.forEach((s) => {
       const isInfer = (s.basis || '') === '推演';
       const chip = document.createElement('button');
@@ -691,6 +702,7 @@ async function renderChat(hash, signal) {
       button.addEventListener('click', async () => {
         if (busy) return toast('请等待当前回复完成', true);
         const current = memories.find((item) => item.id === button.dataset.edit);
+        if (!current) return;
         const text = prompt('编辑这条记忆（1–120 字）', current.text)?.trim();
         if (text === undefined || text === current.text) return;
         if (!text || text.length > 120) return toast('请输入 1–120 字的记忆', true);

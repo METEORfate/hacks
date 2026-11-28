@@ -527,7 +527,7 @@ p { margin: 0; }
 }
 
 /* ---------- 唤醒页 ---------- */
-.awaken-view { padding: 70px 0 100px; min-height: 78vh; }
+.awaken-view { padding: clamp(48px, 9vh, 130px) 0 100px; min-height: 78vh; }
 .awaken-head { text-align: center; max-width: 620px; margin: 0 auto 44px; }
 .awaken-head h1 { font-size: clamp(30px, 4vw, 44px); margin: 18px 0 16px; }
 .awaken-head p { color: var(--muted); font-size: 14.5px; line-height: 1.9; }
@@ -1097,13 +1097,14 @@ p { margin: 0; }
 .pick .pk-check {
   margin-left: auto;
   width: 18px; height: 18px;
-  border: 1px solid var(--line);
+  border: 1px solid rgba(28, 25, 23, 0.26);
   display: grid;
   place-items: center;
   font-size: 11px;
   color: transparent;
   transition: all 0.2s;
 }
+.pick:hover .pk-check { border-color: rgba(28, 25, 23, 0.45); }
 .pick.on .pk-check { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 
 .topic-box { border: 1px solid var(--line); padding: 22px; background: rgba(255, 255, 255, 0.4); }
