@@ -201,7 +201,8 @@ export async function streamPersonaReply({
     });
     const body = bodyOf(full, true).trim();
     const problems = checkStyle(body);
-    if (!broken && problems.score === 0) {
+    // 单处论文腔不值得整段重写；累积到两分、夹外文或整段编号，才重来
+    if (!broken && problems.languageOk && problems.score < 2) {
       if (body.length > sent) onText(body.slice(sent));
       return full;
     }
@@ -217,9 +218,12 @@ export async function streamPersonaReply({
     const rescued = await rescueToChinese(draft.body, signal);
     if (!isChineseReply(rescued)) throw new Error('角色发言未通过中文检查');
     const end = draft.full.indexOf(draft.body) + draft.body.length;
+    onRetry?.();
     onText(rescued);
     return rescued + draft.full.slice(end);
   }
+  // 最后一稿可能已经往界面上推了半段，先清空再落定，避免拼接出重复句子
+  onRetry?.();
   onText(best.body);
   return best.full;
 }

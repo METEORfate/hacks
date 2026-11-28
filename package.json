@@ -6,7 +6,11 @@
   "description": "故人 Echoes — 让逝去的人物，以思想的形式重新归来",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node --test \"test/*.test.js\"",
+    "smoke": "node scripts/smoke.mjs",
+    "eval:voice": "node scripts/voice-eval.mjs",
+    "revoice": "node scripts/revoice.mjs"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
