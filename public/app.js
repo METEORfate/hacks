@@ -87,6 +87,28 @@ function syncNavHeight() {
 syncNavHeight();
 window.addEventListener('resize', syncNavHeight);
 
+/** 视口内渐显：只作用于带 .reveal 的区块，减少长页面的生硬跳变 */
+let revealObserver;
+function initReveal() {
+  const items = document.querySelectorAll('.reveal:not(.in)');
+  if (!items.length) return;
+  if (!('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    items.forEach((el) => el.classList.add('in'));
+    return;
+  }
+  document.body.classList.add('reveal-on');
+  if (!revealObserver) {
+    revealObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add('in');
+        revealObserver.unobserve(entry.target);
+      });
+    }, { threshold: 0.1, rootMargin: '0px 0px -6% 0px' });
+  }
+  items.forEach((el) => revealObserver.observe(el));
+}
+
 const routes = [
   { re: /^#?\/?$/, view: renderHome },
   { re: /^#\/hall$/, view: renderHall },
@@ -120,6 +142,7 @@ async function router() {
       <span>页面加载失败：${esc(e.message)}</span>
       <button class="btn btn-sm" onclick="location.reload()">重新加载</button></div></div>`;
   }
+  initReveal();
   syncNavHeight();
 }
 
@@ -163,7 +186,7 @@ async function renderHome(_hash, signal) {
     </div>
   </section>
 
-  <section class="wrap section diff-section">
+  <section class="wrap section diff-section reveal">
     <div class="section-head">
       <div>
         <div class="eyebrow">同一问题 · 三种回答</div>
@@ -191,7 +214,7 @@ async function renderHome(_hash, signal) {
     <p class="diff-footnote">以上为基于人物思想档案的 AI 推演，用于展示价值排序差异，不作为史料引用。</p>
   </section>
 
-  <section class="wrap section">
+  <section class="wrap section reveal">
     <div class="section-head">
       <div>
         <div class="eyebrow">故人阁</div>
@@ -202,7 +225,7 @@ async function renderHome(_hash, signal) {
     <div class="persona-grid" id="homeGrid"></div>
   </section>
 
-  <section class="wrap section" style="padding-top:0">
+  <section class="wrap section reveal" style="padding-top:0">
     <div class="tenets">
       <div class="tenet">
         <h4>人物思想档案</h4>
@@ -219,7 +242,7 @@ async function renderHome(_hash, signal) {
     </div>
   </section>
 
-  ${distilled.length ? `<section class="wrap section" style="padding-top:0">
+  ${distilled.length ? `<section class="wrap section reveal" style="padding-top:0">
     <div class="section-head">
       <div><div class="eyebrow">你唤醒的</div><h2>为你而来的人</h2></div>
       <a class="btn btn-sm" href="#/hall">全部故人 →</a>
@@ -262,7 +285,7 @@ async function renderHall(_hash, signal) {
   signal.throwIfAborted();
   app.innerHTML = `
   <section class="wrap">
-    <div class="page-head">
+    <div class="page-head" data-mark="阁">
       <div class="eyebrow">Hall of Echoes</div>
       <h1>故人阁</h1>
       <p>这里存放着你拥有的人物。每一位都带着自己的价值观与记忆，不会彼此混同。</p>
@@ -308,7 +331,7 @@ const SUGGEST = ['杜甫', '庄子', '辛弃疾', '陶渊明', '李清照', '曹
 function renderAwaken(_hash, signal) {
   app.innerHTML = `
   <section class="wrap awaken-view">
-    <div class="awaken-head">
+    <div class="awaken-head" data-mark="唤">
       <div class="eyebrow">Awakening</div>
       <h1>你想见谁？</h1>
       <p>输入历史人物的姓名，生成一份包含价值观、思维方式和参考资料的人物档案。</p>
@@ -404,7 +427,10 @@ async function startDistill(name, quick, signal) {
   const modeButtons = document.querySelectorAll('#modeSwitch button');
   if (nameInput) nameInput.disabled = true;
   modeButtons.forEach((b) => (b.disabled = true));
-  root.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  /* 蒸馏一开始就把表单收起来：原来只锁不定制，表单被顶到导航栏下面露出一排残缺按钮 */
+  const awakenView = document.querySelector('.awaken-view');
+  awakenView?.classList.add('distilling');
+  window.scrollTo({ top: 0, behavior: 'auto' });
 
   const startedAt = performance.now();
   const timer = setInterval(() => {
@@ -455,6 +481,7 @@ async function startDistill(name, quick, signal) {
   }
 
   function showError(msg) {
+    document.querySelector('.awaken-view')?.classList.remove('distilling');
     const active = root.querySelector('.stage.active');
     active?.classList.remove('active');
     if (active) active.querySelector('.s-status').textContent = '中断';
@@ -473,6 +500,8 @@ async function startDistill(name, quick, signal) {
   function showResult(persona, elapsed, existing) {
     const p = persona;
     if (existing) root.querySelector('.ritual-body').hidden = true;
+    /* 结果出来后还留着「正在唤醒 X」的抬头，文案自相矛盾，直接撤掉 */
+    root.querySelector('.ritual-head')?.remove();
     $('#resultRoot').innerHTML = `
       <div class="result-card">
         ${portrait(p, 'result-portrait', 'pc-initial')}
@@ -485,6 +514,7 @@ async function startDistill(name, quick, signal) {
           <div class="result-actions">
             <a class="btn btn-ink" href="#/chat/${esc(p.id)}">与他对话 →</a>
             <a class="btn" href="#/hall">返回故人阁</a>
+            <button class="btn" type="button" id="wakeAnother">再唤一位</button>
             <span class="hall-count">${existing ? '已在故人阁' : `已保存 · 耗时 ${elapsed} 秒`}</span>
           </div>
           <details class="skill-peek">
@@ -496,6 +526,18 @@ async function startDistill(name, quick, signal) {
     toast(existing ? `${p.name}已在故人阁` : `${p.name}已入驻故人阁`);
     state.personas = [];
     $('#resultRoot').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    /* 唤醒成功后表单是收起的，得有一条路回到「再唤一位」 */
+    $('#wakeAnother')?.addEventListener('click', () => {
+      document.querySelector('.awaken-view')?.classList.remove('distilling');
+      root.innerHTML = '';
+      if (nameInput) {
+        nameInput.disabled = false;
+        nameInput.value = '';
+      }
+      modeButtons.forEach((b) => (b.disabled = false));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setTimeout(() => nameInput?.focus(), 320);
+    });
   }
 }
 
@@ -813,7 +855,7 @@ async function renderRound(_hash, signal) {
 
   app.innerHTML = `
   <section class="wrap round-view">
-    <div class="page-head">
+    <div class="page-head" data-mark="席">
       <div class="eyebrow">Roundtable across a thousand years</div>
       <h1>千年圆桌</h1>
       <p>邀请两至三位故人讨论同一个问题，看看各自的价值判断如何改变答案。</p>
@@ -821,7 +863,7 @@ async function renderRound(_hash, signal) {
 
     <div class="round-setup">
       <div>
-        <h5 style="font-size:11px;letter-spacing:.2em;color:var(--muted);margin:0 0 14px">选择入席者（2–3 位）</h5>
+        <h5 class="setup-label">选择入席者（2–3 位）</h5>
         <div class="pick-list" id="pickList">
           ${state.personas
             .map(
