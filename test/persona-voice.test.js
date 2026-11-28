@@ -109,7 +109,7 @@ test('规则层抓出外语、AI 腔与无端推演', () => {
   assert.equal(good.score, 0);
 });
 
-test('圆桌是一席可以插话的对话：开席、接话、收束', async (t) => {
+test('群聊开场只有一句，接话条数尊重调度结果', async (t) => {
   const other = {
     id: 'other', name: '另一位故人',
     skill: `## 思想结构\n${'判断。'.repeat(1600)}\n\n## 五、认知边界\n\n### 收束标记\n\n- 只知明代以前。`,
@@ -121,9 +121,11 @@ test('圆桌是一席可以插话的对话：开席、接话、收束', async (t
   const calls = mockModel(
     t,
     '两条路，各有人走。',
-    '须问本心。',
-    '{"speakers":[{"id":"other","replyTo":"user","intent":"回应提问者"}]}',
+    '{"speakers":[{"id":"other","replyTo":"user","intent":"回应用户的顾虑"}]}',
     '先做眼下这一事。',
+    '{"speakers":[{"id":"zhuangzi","replyTo":"other","intent":"补充一个具体做法"},{"id":"other","replyTo":"zhuangzi","intent":"追问限制"}]}',
+    '做一事，也要看是不是你要的那件事。',
+    '那你说说，什么才算你要的。',
     '两人分歧在价值排序，不在谁不懂。',
   );
   const personas = [zhuangzi, other];
@@ -137,22 +139,57 @@ test('圆桌是一席可以插话的对话：开席、接话、收束', async (t
   const emit = (event) => events.push(event);
 
   await runOpening({ session, personas, emit });
-  assert.equal(session.messages.length, 2, '开席时在席的人各应一声');
-  assert.equal(session.messages[1].replyTo, 'zhuangzi', '后开口的人接前一位的话，不是各说各的');
-  assert.match(calls[1].messages[0].content, /收束标记/, '长档案末节不应被 slice 掉');
+  await runOpening({ session, personas, emit });
+  assert.equal(session.messages.length, 1, '已经开过的席面保持原样');
   assert.match(calls[0].messages[0].content, /称呼与自称/);
 
   await runTurn({ session, personas, text: '可我怕先饿死了。', emit });
-  assert.equal(session.messages.length, 4);
-  assert.equal(session.messages[2].role, 'user');
-  assert.match(calls[2].messages[0].content, /调度者/, '这一轮由调度决定谁接话');
-  assert.match(calls[3].messages[0].content, /接话|席间/, '接话的人要看到席间语境');
-  assert.equal(session.messages[3].personaId, 'other', '按调度结果发言');
-  assert(events.some((e) => e.type === 'plan'), '前端要先知道谁要接话');
-  assert(events.some((e) => e.type === 'delta'), '正文分块下发');
+  assert.deepEqual(session.messages.map((m) => m.role), ['persona', 'user', 'persona']);
+  assert.equal(session.messages.at(-1).personaId, 'other');
+  assert.equal(session.messages.at(-1).replyTo, 'user');
+  assert.match(calls[1].messages[0].content, /调度者/);
+  assert.match(calls[2].messages[0].content, /收束标记/, '长档案末节不应被截断');
+  assert.match(calls[2].messages[1].content, /可我怕先饿死了/);
+
+  await runTurn({ session, personas, mode: 'continue', emit });
+  assert.deepEqual(session.messages.slice(-2).map((m) => [m.personaId, m.replyTo]), [
+    ['zhuangzi', 'other'], ['other', 'zhuangzi'],
+  ]);
+  assert(events.some((e) => e.type === 'plan'));
+  assert(events.some((e) => e.type === 'delta'));
 
   await runSummary({ session, personas, emit });
   assert.equal(session.messages.at(-1).role, 'moderator', '收束由用户点，落成一条席间消息');
+});
+
+test('@ 点名只让被点到的人回应，重试后消息仍只有一条', async (t) => {
+  const other = { ...zhuangzi, id: 'other', name: '另一位故人' };
+  const calls = mockModel(t,
+    '你要问的是我，那我先答：先看你肯为它熬几年。',
+    '这话我一半不认：你说的苦，我没见你尝过。'
+  );
+  const personas = [zhuangzi, other];
+  const session = { topic: '该选哪条路？', depth: 3, messages: [] };
+  const messageId = 'a60cac69-2b05-4274-9db1-9474b09f7a5c';
+  const controller = new AbortController();
+  const text = '＠另一位故人 你说我该走哪条？';
+
+  await assert.rejects(runTurn({
+    session, personas, text, messageId, signal: controller.signal,
+    emit(event) {
+      if (event.type === 'delta') controller.abort();
+    },
+  }), { name: 'AbortError' });
+  assert.deepEqual(session.messages.map((m) => m.id), [messageId], '已收下用户消息，取消的发言不存盘');
+
+  const retry = { session, personas, text, messageId, emit: () => {} };
+  await runTurn(retry);
+  await runTurn(retry);
+  const turn = session.messages.filter((m) => m.role !== 'user');
+  assert.deepEqual(turn.map((m) => [m.personaId, m.replyTo]), [['other', 'user']]);
+  assert.equal(turn[0].text, '这话我一半不认：你说的苦，我没见你尝过。');
+  assert.equal(session.messages.filter((m) => m.id === messageId).length, 1);
+  assert.equal(calls.length, 2);
 });
 
 test('席间上下文：按预算从后往前取，且只留本人台词', () => {

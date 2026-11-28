@@ -110,6 +110,7 @@ function sse(res) {
   return {
     send: (event) => write('data: ' + JSON.stringify(event) + '\n\n'),
     signal: controller.signal,
+    abort: () => controller.abort(),
     close: () => {
       clearInterval(heartbeat);
       if (!res.destroyed && !res.writableEnded) res.end();
@@ -298,6 +299,7 @@ app.post('/api/distill/:jid/cancel', (req, res) => {
 
 /* ---------------- 千年圆桌：一张可以随时插话的席 ---------------- */
 
+const roundRuns = new Map();
 const roundKey = (req, rid) => `${req.echoesSession}-rt-${rid}`;
 const decorate = (session, personas) => ({
   ...session,
@@ -322,7 +324,7 @@ app.get('/api/roundtables', (req, res) => {
   res.json({ sessions });
 });
 
-/** 交锋深度：你每说一句，他们之间来回几句 */
+/** 每次接话的消息数上限 */
 const clampDepth = (value) => {
   const n = Number(value);
   if (!Number.isFinite(n)) return 3;
@@ -336,7 +338,7 @@ app.post('/api/roundtables', (req, res) => {
   }
   const unique = [...new Set(personaIds)];
   const personas = unique.map(getPersona).filter(Boolean);
-  if (personas.length !== unique.length) return res.status(400).json({ error: '请选择不同的有效人物' });
+  if (personas.length < 2 || personas.length !== unique.length) return res.status(400).json({ error: '请选择不同的有效人物' });
   const text = trimmed(topic);
   if (!text || text.length > 400) return res.status(400).json({ error: '请输入 1–400 字的议题' });
   const session = createRoundtable(req.echoesSession, {
@@ -350,10 +352,11 @@ app.post('/api/roundtables', (req, res) => {
 app.patch('/api/roundtables/:rid', (req, res) => {
   const { depth } = req.body || {};
   if (!Number.isFinite(Number(depth))) return res.status(400).json({ error: '交锋深度需要是数字' });
-  req.rt.depth = clampDepth(depth);
-  req.rt.updatedAt = new Date().toISOString();
-  saveRoundtable(req.echoesSession, req.rt);
-  res.json({ session: decorate(req.rt, req.rtPersonas) });
+  const session = roundRuns.get(roundKey(req, req.rt.id))?.session || req.rt;
+  session.depth = clampDepth(depth);
+  session.updatedAt = new Date().toISOString();
+  saveRoundtable(req.echoesSession, session);
+  res.json({ session: decorate(session, req.rtPersonas) });
 });
 
 app.get('/api/roundtables/:rid', (req, res) => {
@@ -361,27 +364,46 @@ app.get('/api/roundtables/:rid', (req, res) => {
 });
 
 app.delete('/api/roundtables/:rid', (req, res) => {
-  if (busy.has(roundKey(req, req.rt.id))) return res.status(409).json({ error: '他们还在说话' });
+  if (roundRuns.has(roundKey(req, req.rt.id))) return res.status(409).json({ error: '他们还在说话' });
   deleteRoundtable(req.echoesSession, req.rt.id);
   res.json({ ok: true });
 });
 
-/** 开席、接话、收束共用同一个 SSE 通道；busy 保证一张席同时只有一件事在跑 */
-function roundStream(req, res, handler) {
-  const key = roundKey(req, req.rt.id);
-  if (busy.has(key)) return res.status(409).json({ error: '他们还在说话，等这一句说完' });
-  busy.add(key);
-  const { send, close, signal } = sse(res);
-  const persist = (session) => saveRoundtable(req.echoesSession, session);
+/** 用户的新消息可以打断当前发言；已完成的消息留在记录中 */
+function roundStream(req, res, handler, { interrupt = false } = {}) {
+  const session = req.rt;
+  const key = roundKey(req, session.id);
+  const previous = roundRuns.get(key);
+  if (previous && !interrupt) return res.status(409).json({ error: '他们还在说话' });
+  previous?.stop(session);
+
+  const { send, close, signal, abort } = sse(res);
+  const run = {
+    session,
+    stop(latest) {
+      abort();
+      send({ type: 'done', session: latest });
+      close();
+    },
+  };
+  roundRuns.set(key, run);
+  const persist = (updated) => {
+    signal.throwIfAborted();
+    saveRoundtable(req.echoesSession, updated);
+  };
+  send({ type: 'history', messages: session.messages });
   Promise.resolve()
-    .then(() => handler({ send, signal, persist }))
+    .then(() => {
+      signal.throwIfAborted();
+      return handler({ send, signal, persist });
+    })
     .catch((error) => {
       if (signal.aborted) return;
       console.error('[roundtable]', error.message);
       send({ type: 'error', message: error.message?.includes('模型') ? '席间暂时接不上话，请稍后再试。' : error.message });
     })
     .finally(() => {
-      busy.delete(key);
+      if (roundRuns.get(key) === run) roundRuns.delete(key);
       close();
     });
 }
@@ -393,21 +415,26 @@ app.post('/api/roundtables/:rid/opening', (req, res) => {
 });
 
 app.post('/api/roundtables/:rid/turn', (req, res) => {
-  const { text, mode } = req.body || {};
-  const clean = trimmed(text);
-  if (mode !== 'continue' && (!clean || clean.length > 2000)) {
+  const { text, mode, messageId } = req.body || {};
+  const continued = mode === 'continue';
+  const clean = continued ? '' : trimmed(text);
+  if (!continued && (!clean || clean.length > 2000)) {
     return res.status(400).json({ error: '请输入 1–2000 字的话' });
+  }
+  if (messageId !== undefined && (typeof messageId !== 'string' || !/^[a-f0-9-]{36}$/i.test(messageId))) {
+    return res.status(400).json({ error: '消息编号无效' });
   }
   roundStream(req, res, ({ send, signal, persist }) =>
     runTurn({
       session: req.rt,
       personas: req.rtPersonas,
       text: clean,
-      mode: mode === 'continue' ? 'continue' : 'user',
+      mode: continued ? 'continue' : 'user',
+      messageId,
       emit: send,
       signal,
       persist,
-    })
+    }), { interrupt: !continued }
   );
 });
 

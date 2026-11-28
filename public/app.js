@@ -1207,8 +1207,8 @@ async function renderSetup(signal) {
           </div>
         </div>
         <div class="depth-row">
-          <span class="depth-label">交锋</span>
-          <div class="depth-seg" id="depthSeg" role="radiogroup" aria-label="每回交锋几句">
+          <span class="depth-label">接话上限</span>
+          <div class="depth-seg" id="depthSeg" role="radiogroup" aria-label="每条消息最多几句回复">
             ${[2, 3, 4]
               .map(
                 (n) =>
@@ -1218,12 +1218,9 @@ async function renderSetup(signal) {
               )
               .join('')}
           </div>
-          <span class="depth-note">你每说一句，他们之间来回几句</span>
+          <span class="depth-note">故人会按聊天内容决定谁接话，也可以只回一句。</span>
         </div>
         <button class="btn btn-ink" id="startRound" style="width:100%;margin-top:16px">开席 →</button>
-        <p class="table-lede">
-          开席后是一张真正的茶席：他们先各自立一句，随即互相驳起来。你可以随时开口、@ 某个人，或者只在一旁听他们争。
-        </p>
 
         ${recent.length ? `<div class="recent-rounds">
           <div class="eyebrow" style="margin-bottom:12px">还没散席</div>
@@ -1351,8 +1348,8 @@ async function renderTable(rid, signal) {
         </div>
       </div>
       <div class="side-block">
-        <h5><span>交锋</span><span id="depthNow">${depth} 句</span></h5>
-        <div class="depth-seg" id="depthSegSide" role="radiogroup" aria-label="每回交锋几句">
+        <h5><span>接话上限</span><span id="depthNow">${depth} 句</span></h5>
+        <div class="depth-seg" id="depthSegSide" role="radiogroup" aria-label="每条消息最多几句回复">
           ${[2, 3, 4]
             .map(
               (n) =>
@@ -1362,7 +1359,7 @@ async function renderTable(rid, signal) {
             )
             .join('')}
         </div>
-        <p class="table-tip">你每说一句，他们之间接着来回几句。数字越大，他们越会自己吵下去。</p>
+        <p class="table-tip">每条消息最多有这么多句回复。</p>
       </div>
       <div class="side-block">
         <h5><span>这一席</span></h5>
@@ -1371,19 +1368,13 @@ async function renderTable(rid, signal) {
           <button class="btn btn-sm btn-ghost" id="dropRound">散席</button>
         </div>
       </div>
-      <div class="side-block">
-        <h5><span>怎么聊</span></h5>
-        <p class="table-tip">
-          直接说话就行。你插一句，他们会接着彼此的话争下去，不是一人一句地答你。想点某个人就 @ 他——被点名的人先答，其余的人随即驳他。想只听他们说，就按「再聊两句」。
-        </p>
-      </div>
     </aside>
 
     <section class="chat-main">
       <div class="chat-top">
         <div class="who"><span class="dot-live"></span>千年圆桌 <small>${esc(names.join(' · '))}</small></div>
         <div class="chat-tools">
-          <button class="btn btn-sm btn-ghost" id="nudge"><span class="lbl-long">让他们再辩两句</span><span class="lbl-short">再辩两句</span></button>
+          <button class="btn btn-sm btn-ghost" id="nudge">让他们接着聊</button>
           <button class="btn btn-sm btn-ghost" id="summon"><span class="lbl-long">请主持人收束</span><span class="lbl-short">收束</span></button>
           <button class="btn btn-sm btn-ghost mobile-chat-side" id="showTableSide" aria-expanded="false" aria-controls="tableSide">席面</button>
         </div>
@@ -1394,10 +1385,10 @@ async function renderTable(rid, signal) {
           <div class="starters" id="mentionRow">
             ${personas.map((p) => `<button class="starter" data-mention="${esc(p.name)}">@${esc(p.name)}</button>`).join('')}
           </div>
-          <textarea id="rtInput" rows="1" maxlength="2000" aria-label="插一句话" placeholder="插一句，或者 @ 一个人…"></textarea>
+          <textarea id="rtInput" rows="1" maxlength="2000" aria-label="群聊消息" placeholder="发消息，或 @ 一位故人…"></textarea>
           <div class="composer-row">
             <div class="composer-hint">
-              <span>他们会接着彼此的话争 · Enter 发送<span class="hide-narrow"> · Shift+Enter 换行</span></span>
+              <span>随时可以发消息 · Enter 发送<span class="hide-narrow"> · Shift+Enter 换行</span></span>
             </div>
             <button class="send-btn" id="rtSend" aria-label="发送" title="发送">↑</button>
           </div>
@@ -1416,7 +1407,8 @@ async function renderTable(rid, signal) {
   const nudge = $('#nudge');
   const summon = $('#summon');
   const mentionRow = $('#mentionRow');
-  let busy = false;
+  let active;
+  signal.addEventListener('abort', () => active?.controller.abort(), { once: true });
 
   const scroll = () => requestAnimationFrame(() => {
     if (thread) thread.scrollTop = thread.scrollHeight;
@@ -1449,6 +1441,7 @@ async function renderTable(rid, signal) {
   }
 
   function appendMessage(m) {
+    inner.querySelector('.chat-empty')?.remove();
     if (m.role === 'user') {
       const el = document.createElement('div');
       el.className = 'msg msg-user';
@@ -1475,7 +1468,7 @@ async function renderTable(rid, signal) {
     if (!list || !list.length) {
       inner.innerHTML = `<div class="chat-empty">
         <div class="big">${esc(names.join(' · '))}</div>
-        <p>茶刚沏上，他们还在彼此打量。</p>
+        <p>想说什么，直接发一条消息。</p>
       </div>`;
     }
   }
@@ -1490,108 +1483,103 @@ async function renderTable(rid, signal) {
   }
 
   function setControls() {
-    sendBtn.disabled = busy;
-    nudge.disabled = busy;
-    summon.disabled = busy;
-    sendBtn.title = busy ? '他们还在说话' : '发送';
+    sendBtn.disabled = Boolean(active?.waitingForMessage);
+    nudge.disabled = Boolean(active);
+    summon.disabled = Boolean(active);
   }
 
-  /** 一次请求：本地先回显用户消息，再按 SSE 事件逐条长出故人的话 */
+  /** 发送新消息时切换到新的回复流 */
   async function run(path, body) {
-    if (busy) return;
-    busy = true;
+    if (active && (!body.text || active.waitingForMessage)) return;
+    const previous = active;
+    const current = {
+      controller: new AbortController(),
+      waitingForMessage: Boolean(body.text),
+    };
+    active = current;
+    previous?.controller.abort();
     setControls();
-    const empty = inner.querySelector('.chat-empty');
-    if (empty) empty.remove();
-    if (body?.text) appendMessage({ role: 'user', text: body.text });
-    const status = statusEl('席间安静了一下…');
-    const turns = new Map();
+    inner.querySelector('.rt-status')?.remove();
+    inner.querySelector('.rt-bubble.typing')?.closest('.rt-msg')?.remove();
+    inner.querySelector('.rt-retry')?.remove();
+
+    let status = statusEl(body.text ? '正在发送…' : '等人接话…');
+    let bubble;
+    let turnId;
+    let acknowledged = false;
 
     try {
-      await postStream(
-        api(path),
-        body || {},
-        (ev) => {
-          if (ev.type === 'thinking' && !turns.size) {
-            status.querySelector('span').textContent = '席间安静了一下…';
-          } else if (ev.type === 'plan') {
-            const who = (ev.speakers || []).map((s) => s.name).filter(Boolean).join('、');
-            if (who) status.querySelector('span').textContent = `${who} 正要接话…`;
-          } else if (ev.type === 'turn') {
-            status.remove();
-            const el = ev.id === 'moderator' ? moderatorEl() : personaEl(ev.id, ev.name, ev.replyTo);
-            inner.appendChild(el);
-            turns.set(ev.turnId, el.querySelector('.rt-bubble'));
-            scroll();
-          } else if (ev.type === 'delta') {
-            const bubble = turns.get(ev.turnId);
-            if (bubble) {
-              bubble.textContent = ev.replace ? ev.text : bubble.textContent + ev.text;
-              scroll();
-            }
-          } else if (ev.type === 'turn_end') {
-            turns.get(ev.turnId)?.classList.remove('typing');
-          } else if (ev.type === 'done') {
-            session = ev.session || session;
-          }
-        },
-        signal
-      );
+      await postStream(api(path), body, (ev) => {
+        if (active !== current) return;
+        if (ev.type === 'history') {
+          session.messages = ev.messages;
+          status.remove();
+          renderMessages(session.messages);
+          status = statusEl(body.text ? '正在发送…' : '等人接话…');
+        } else if (ev.type === 'message') {
+          if (!session.messages.some((m) => m.id === ev.message.id)) appendMessage(ev.message);
+          acknowledged = true;
+          current.waitingForMessage = false;
+          setControls();
+          status.querySelector('span').textContent = '等人接话…';
+        } else if (ev.type === 'turn') {
+          status.remove();
+          if (bubble?.classList.contains('typing')) bubble.closest('.rt-msg')?.remove();
+          const el = ev.id === 'moderator' ? moderatorEl() : personaEl(ev.id, ev.name, ev.replyTo);
+          inner.appendChild(el);
+          bubble = el.querySelector('.rt-bubble');
+          turnId = ev.turnId;
+          scroll();
+        } else if (ev.type === 'delta' && ev.turnId === turnId) {
+          bubble.textContent += ev.text;
+          scroll();
+        } else if (ev.type === 'turn_end' && ev.turnId === turnId) {
+          bubble.classList.remove('typing');
+        } else if (ev.type === 'done' && ev.session) {
+          session.messages = ev.session.messages;
+          renderMessages(session.messages);
+        }
+      }, current.controller.signal);
     } catch (error) {
-      if (signal.aborted) return;
+      if (active !== current || current.controller.signal.aborted) return;
       status.remove();
-      turns.forEach((bubble) => {
-        bubble.classList.remove('typing');
-      });
-      toast(error.message, true);
-      await resync(error.message, body);
+      if (bubble?.classList.contains('typing')) bubble.closest('.rt-msg')?.remove();
+      try {
+        const fresh = (await getJSON(api(''), { signal: current.controller.signal })).session;
+        session.messages = fresh.messages;
+        acknowledged ||= session.messages.some((m) => m.id === body.messageId);
+        renderMessages(session.messages);
+      } catch {
+        // 保留已收到的消息和重试入口
+      }
+      if (active !== current || current.controller.signal.aborted) return;
+      const box = document.createElement('div');
+      box.className = 'error-box rt-retry';
+      box.innerHTML = `<span>${esc(error.message)}</span><button type="button" class="btn btn-sm">${
+        body.text ? (acknowledged ? '重试接话' : '重试发送') : '再试一次'
+      }</button>`;
+      box.querySelector('button').addEventListener('click', () => run(path, body));
+      inner.appendChild(box);
+      scroll();
     } finally {
       status.remove();
-      busy = false;
-      setControls();
-      if (!signal.aborted) {
-        scroll();
-        if (window.matchMedia('(pointer: fine)').matches) input.focus({ preventScroll: true });
+      if (active === current) {
+        active = undefined;
+        setControls();
       }
     }
-  }
-
-  /** 中途失败时，以服务端为准重画，避免本地和存盘不一致 */
-  async function resync(message, body) {
-    try {
-      const fresh = (await getJSON(api(''), { signal })).session;
-      session = fresh;
-      const list = fresh.messages || [];
-      const last = list[list.length - 1];
-      const pending = body?.text && !(last && last.role === 'user' && last.text === body.text);
-      renderMessages(list);
-      if (pending) input.value = body.text;
-      if (message) {
-        const box = document.createElement('div');
-        box.className = 'error-box';
-        box.innerHTML = `<span>${esc(message)}</span><button class="btn btn-sm" id="rtRetry">再试一次</button>`;
-        inner.appendChild(box);
-        box.querySelector('#rtRetry').addEventListener('click', () => {
-          box.remove();
-          if (pending) input.value = body.text;
-          if (pending) return toast('把刚才的话再发一次', false);
-          run('/turn', { mode: 'continue' });
-        });
-        scroll();
-      }
-    } catch {
-      /* 连不上就先保持原样 */
-    }
-    setControls();
   }
 
   const fire = () => {
-    if (busy) return;
+    if (sendBtn.disabled) return;
     const text = input.value.trim();
     if (!text) return;
     input.value = '';
     input.style.height = 'auto';
-    run('/turn', { text, mode: 'user' });
+    const messageId = Array.from(crypto.getRandomValues(new Uint8Array(18)),
+      (byte) => byte.toString(16).padStart(2, '0')).join('');
+    run('/turn', { text, messageId });
+    if (window.matchMedia('(pointer: fine)').matches) input.focus();
   };
 
   input.addEventListener('input', () => {
@@ -1608,7 +1596,7 @@ async function renderTable(rid, signal) {
 
   mentionRow.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-mention]');
-    if (!btn || busy) return;
+    if (!btn) return;
     const name = btn.dataset.mention;
     const at = input.selectionStart ?? input.value.length;
     const before = input.value.slice(0, at);
@@ -1661,7 +1649,6 @@ async function renderTable(rid, signal) {
   renderMessages(session.messages);
   setControls();
 
-  // 空席：先让他们开口，之后就是一场真正的群聊
   if (!session.messages.length) {
     await run('/opening', {});
   }
