@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   ROOT, allPersonas, getPersona, getChats, appendChats, clearChats,
-  getMemory, addMemories, deleteMemory, updateMemory,
+  getMemory, addMemories, deleteMemory, updateMemory, publicPersona,
 } from './backend/store.js';
 import { runChat } from './backend/chat.js';
 import { runDistill } from './backend/distill.js';
@@ -12,6 +12,11 @@ import { runRoundtable } from './backend/roundtable.js';
 
 const app = express();
 app.disable('x-powered-by');
+
+// 长流程（蒸馏、圆桌）里任何漏网的异步异常都不该让整个站点静默退出
+process.on('unhandledRejection', (reason) => console.error('[unhandledRejection]', reason));
+process.on('uncaughtException', (error) => console.error('[uncaughtException]', error));
+
 app.use(express.json({ limit: '24kb' }));
 app.use((req, res, next) => {
   const cookie = (req.headers.cookie || '').match(/(?:^|;\s*)echoes_session=([a-f0-9-]{36})(?:;|$)/i)?.[1];
@@ -42,16 +47,30 @@ app.param('id', (req, res, next, id) => {
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, personas: allPersonas().length }));
 app.get('/api/personas', (_req, res) => {
-  const personas = allPersonas().map(({ skill, references, ...card }) => card);
+  const personas = allPersonas().map(({ skill, references, ...card }) => publicPersona(card));
   res.json({ personas });
 });
 app.get('/api/personas/:id', (req, res) => res.json({
   persona: {
-    ...req.persona,
+    ...publicPersona(req.persona),
     memory: getMemory(req.storageId),
     chats: getChats(req.storageId),
   },
 }));
+/** 档案包预览：SKILL.md / style.md / dialogues / constraints 各自独立，前端可逐份查看 */
+app.get('/api/personas/:id/archive', (req, res) => {
+  const p = req.persona;
+  res.json({
+    archive: {
+      skill: p.skill || '',
+      style: p.styleDoc || '',
+      casebook: p.casebook || '',
+      voiceBook: p.voiceBook || '',
+      dialogues: p.dialogues || [],
+      constraints: p.constraints || {},
+    },
+  });
+});
 app.get('/api/personas/:id/memory', (req, res) => res.json({ memory: getMemory(req.storageId) }));
 app.patch('/api/personas/:id/memory/:mid', (req, res) => {
   if (busy.has(req.storageId)) return res.status(409).json({ error: '请等待当前回复完成' });

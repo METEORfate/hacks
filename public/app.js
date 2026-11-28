@@ -68,11 +68,21 @@ async function postStream(url, body, onEvent, signal) {
   if (!finished) throw new Error('连接提前结束，请重试');
 }
 
+/** 预置故人的画像兜底：档案包未写 portrait 时，用同名素材补上 */
+const PORTRAIT_BY_ID = {
+  sushi: '/assets/persona-sushi.jpg',
+  libai: '/assets/persona-libai.jpg',
+  wangyangming: '/assets/persona-wangyangming.jpg',
+  zhuangzi: '/assets/persona-zhuangzi.jpg',
+  dufu: '/assets/persona-dufu.jpg',
+  zhangdai: '/assets/persona-zhangdai.jpg',
+};
 const portrait = (p, cls = '', initialClass = '') => {
   const initial = (p.name || '故').slice(0, 1);
-  if (/^\/assets\/persona-[a-z0-9-]+\.(?:jpg|jpeg|png|webp)$/i.test(p.portrait || '')) {
+  const src = p.portrait || PORTRAIT_BY_ID[p.id] || '';
+  if (/^\/assets\/persona-[a-z0-9-]+\.(?:jpg|jpeg|png|webp)$/i.test(src)) {
     return `<div class="${cls}"><div class="${initialClass}">${esc(initial)}</div>
-      <img src="${esc(p.portrait)}" alt="${esc(p.name)}" loading="lazy" onerror="this.remove()" /></div>`;
+      <img src="${esc(src)}" alt="${esc(p.name)}" loading="lazy" onerror="this.remove()" /></div>`;
   }
   return `<div class="${cls}"><div class="${initialClass}">${esc(initial)}</div></div>`;
 };
@@ -326,34 +336,45 @@ async function renderHall(_hash, signal) {
 
 /* ---------------- 唤醒页 ---------------- */
 
-const SUGGEST = ['杜甫', '庄子', '辛弃疾', '陶渊明', '李清照', '曹操'];
+const SUGGEST = ['杜甫', '鲁迅', '庄子', '辛弃疾', '陶渊明', '李清照'];
 
 function renderAwaken(_hash, signal) {
   app.innerHTML = `
-  <section class="wrap awaken-view">
-    <div class="awaken-head" data-mark="唤">
-      <div class="eyebrow">Awakening</div>
-      <h1>你想见谁？</h1>
-      <p>输入历史人物的姓名，生成一份包含价值观、思维方式和参考资料的人物档案。</p>
-    </div>
+  <section class="wrap awaken-view" id="awakenView">
+    <div class="awaken-stage">
+      <div class="awaken-invite">
+        <div class="eyebrow">Awakening · 唤醒仪式</div>
+        <h1>你想见谁？</h1>
+        <p class="awaken-lede">输入一位已故人物的姓名。我们从他留下的文字与行迹里，重建一套会判断、会犹豫、也会拒绝的思想档案。</p>
 
-    <form class="name-form" id="nameForm">
-      <input id="nameInput" aria-label="历史人物姓名" placeholder="输入人物姓名，如 杜甫" maxlength="40" autocomplete="off" required />
-      <button class="btn btn-cinnabar" type="submit" id="wakeBtn">唤醒 →</button>
-    </form>
+        <form class="name-form" id="nameForm">
+          <input id="nameInput" aria-label="人物姓名" placeholder="输入人物姓名，如 杜甫" maxlength="40" autocomplete="off" required />
+          <button class="btn btn-cinnabar" type="submit" id="wakeBtn">唤醒 →</button>
+        </form>
 
-    <div class="mode-row">
-      <span>蒸馏方式</span>
-      <div class="mode-switch" id="modeSwitch">
-        <button class="on" data-quick="1" aria-pressed="true">快速蒸馏</button>
-        <button data-quick="0" aria-pressed="false">研究模式</button>
+        <div class="mode-row">
+          <span>蒸馏方式</span>
+          <div class="mode-switch" id="modeSwitch">
+            <button class="on" data-quick="1" aria-pressed="true">快速蒸馏</button>
+            <button data-quick="0" aria-pressed="false">研究模式</button>
+          </div>
+          <span id="modeHint">用模型知识生成档案与参考候选</span>
+        </div>
+
+        <div class="suggest-names">
+          <span>试试：</span>
+          ${SUGGEST.map((n) => `<button data-name="${n}">${n}</button>`).join('')}
+        </div>
       </div>
-      <span id="modeHint">用模型知识生成档案与参考候选</span>
-    </div>
 
-    <div class="suggest-names">
-      <span>试试：</span>
-      ${SUGGEST.map((n) => `<button data-name="${n}">${n}</button>`).join('')}
+      <aside class="awaken-aside">
+        <div class="awaken-watermark" aria-hidden="true">唤</div>
+        <div class="awaken-aside-label">七步 · 从名字到思想</div>
+        <ol class="stage-preview">
+          ${STAGES.map((s, i) => `<li><span>${String(i + 1).padStart(2, '0')}</span>${s.label}</li>`).join('')}
+        </ol>
+        <p class="awaken-aside-note">七步之后，他会带着价值观、心智模型与认知边界，坐进故人阁。</p>
+      </aside>
     </div>
 
     <div id="ritualRoot"></div>
@@ -392,7 +413,9 @@ const STAGES = [
   { key: 'identify', label: '辨识身份', hint: '确认此人为谁，必要时排除同名' },
   { key: 'research', label: '查阅公开资料', hint: '研究模式会尝试查阅百科生平' },
   { key: 'distill', label: '蒸馏认知体系', hint: '提炼价值观、心智模型与决策方式' },
-  { key: 'verify', label: '检查档案完整性', hint: '检查思想档案和参考条目的结构' },
+  { key: 'style', label: '蒸馏语言风格', hint: '时代母语、用词、句式、修辞与禁忌' },
+  { key: 'dialogues', label: '编写模拟对白', hint: '生成 10–20 组 few-shot 语料' },
+  { key: 'verify', label: '人格保真校验', hint: '检查语言、时代与 AI 痕迹' },
   { key: 'save', label: '唤醒人物', hint: '写入故人阁，此后可随时对话' },
 ];
 
@@ -401,12 +424,16 @@ async function startDistill(name, quick, signal) {
   if (wakeBtn.disabled) return;
   const root = $('#ritualRoot');
   root.innerHTML = `
-  <div class="ritual">
-    <div class="ritual-head">
-      <span>正在唤醒 ${esc(name)}</span>
-      <span class="ritual-timer" id="ritualTimer">0.0 秒</span>
+  <div class="ritual ritual-live">
+    <div class="ritual-portal">
+      <div class="portal-halo" aria-hidden="true"></div>
+      <div class="portal-seal" aria-hidden="true">${esc(name.slice(0, 1))}</div>
+      <div class="portal-name">${esc(name)}</div>
+      <div class="portal-status" id="portalStatus">正在唤醒</div>
+      <div class="ritual-timer" id="ritualTimer">0.0 秒</div>
     </div>
     <div class="ritual-body">
+      <div class="ritual-head"><span>七步唤醒</span><span>${esc(name)}</span></div>
       <div class="stage-list">${STAGES.map(
         (s) => `<div class="stage" data-stage="${s.key}">
           <div class="dot"></div>
@@ -421,15 +448,14 @@ async function startDistill(name, quick, signal) {
     </div>
     <div id="resultRoot"></div>
   </div>`;
+  /* 唤名页整块收起，页面只剩仪式；不收起的话表单会被顶到导航栏下露出半行 */
+  document.querySelector('#awakenView')?.classList.add('is-running');
   wakeBtn.disabled = true;
   wakeBtn.textContent = '唤醒中…';
   const nameInput = $('#nameInput');
   const modeButtons = document.querySelectorAll('#modeSwitch button');
   if (nameInput) nameInput.disabled = true;
   modeButtons.forEach((b) => (b.disabled = true));
-  /* 蒸馏一开始就把表单收起来：原来只锁不定制，表单被顶到导航栏下面露出一排残缺按钮 */
-  const awakenView = document.querySelector('.awaken-view');
-  awakenView?.classList.add('distilling');
   window.scrollTo({ top: 0, behavior: 'auto' });
 
   const startedAt = performance.now();
@@ -449,6 +475,8 @@ async function startDistill(name, quick, signal) {
         if (ev.status === 'start') {
           el.classList.add('active');
           el.querySelector('.s-status').textContent = '进行中';
+          const portal = $('#portalStatus');
+          if (portal) portal.textContent = `正在${ev.label || '唤醒'}…`;
         } else {
           el.classList.remove('active');
           el.classList.add('done');
@@ -457,6 +485,10 @@ async function startDistill(name, quick, signal) {
           if (ev.note) el.querySelector('.s-detail').textContent += `　（${ev.note}）`;
           if (ev.warnings?.length) {
             el.querySelector('.s-detail').textContent += `　⚠ ${ev.warnings.join('；')}`;
+          }
+          if (ev.key === 'save') {
+            const portal = $('#portalStatus');
+            if (portal) portal.textContent = '已苏醒';
           }
         }
       } else if (ev.type === 'note') {
@@ -481,7 +513,10 @@ async function startDistill(name, quick, signal) {
   }
 
   function showError(msg) {
-    document.querySelector('.awaken-view')?.classList.remove('distilling');
+    /* 失败要把唤名页放回来，否则用户改不了名字也换不了人 */
+    document.querySelector('#awakenView')?.classList.remove('is-running');
+    const portal = $('#portalStatus');
+    if (portal) portal.textContent = '中断';
     const active = root.querySelector('.stage.active');
     active?.classList.remove('active');
     if (active) active.querySelector('.s-status').textContent = '中断';
@@ -500,12 +535,16 @@ async function startDistill(name, quick, signal) {
   function showResult(persona, elapsed, existing) {
     const p = persona;
     if (existing) root.querySelector('.ritual-body').hidden = true;
-    /* 结果出来后还留着「正在唤醒 X」的抬头，文案自相矛盾，直接撤掉 */
-    root.querySelector('.ritual-head')?.remove();
+    const portal = $('#portalStatus');
+    if (portal) portal.textContent = existing ? '已在故人阁' : '已苏醒';
     $('#resultRoot').innerHTML = `
-      <div class="result-card">
-        ${portrait(p, 'result-portrait', 'pc-initial')}
+      <div class="result-card result-reveal">
+        <div class="result-visual">
+          ${portrait(p, 'result-portrait', 'pc-initial')}
+          <div class="result-vertical">${esc(p.name)}</div>
+        </div>
         <div class="result-info">
+          <div class="eyebrow">${existing ? '已在此等候' : '已苏醒'}</div>
           <h3>${esc(p.name)}</h3>
           <div class="meta">${esc(p.dynasty || '')} ${esc(p.years || '')} · ${esc(p.courtesy || '')}</div>
           <div class="r-title">${esc(p.title || '')}</div>
@@ -513,34 +552,58 @@ async function startDistill(name, quick, signal) {
           <div class="pc-tags" style="margin-top:14px">${(p.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
           <div class="result-actions">
             <a class="btn btn-ink" href="#/chat/${esc(p.id)}">与他对话 →</a>
+            <button class="btn" id="againAwaken" type="button">再唤醒一位</button>
             <a class="btn" href="#/hall">返回故人阁</a>
-            <button class="btn" type="button" id="wakeAnother">再唤一位</button>
             <span class="hall-count">${existing ? '已在故人阁' : `已保存 · 耗时 ${elapsed} 秒`}</span>
           </div>
           <details class="skill-peek">
             <summary>查看蒸馏出的 SKILL.md（人物思想档案）</summary>
             <pre>${esc(p.skill || '')}</pre>
           </details>
+          <details class="skill-peek archive-peek" data-id="${esc(p.id)}">
+            <summary>查看语言风格档案（style.md${p.dialogueCount ? ` · ${p.dialogueCount} 组模拟对白` : ''}）</summary>
+            <pre>加载中…</pre>
+          </details>
         </div>
       </div>`;
+    const peek = $('#resultRoot .archive-peek');
+    peek?.addEventListener('toggle', async () => {
+      if (!peek.open || peek.dataset.loaded) return;
+      peek.dataset.loaded = '1';
+      const pre = peek.querySelector('pre');
+      try {
+        const data = await getJSON(`/api/personas/${encodeURIComponent(peek.dataset.id)}/archive`);
+        const a = data.archive || {};
+        pre.textContent = [
+          a.style || '',
+          '',
+          '—— 可考原话 ——',
+          a.voiceBook || '',
+          '',
+          '—— 案例库 ——',
+          a.casebook || '',
+        ].join('\n');
+      } catch {
+        pre.textContent = '档案读取失败';
+      }
+    });
     toast(existing ? `${p.name}已在故人阁` : `${p.name}已入驻故人阁`);
     state.personas = [];
     $('#resultRoot').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    /* 唤醒成功后表单是收起的，得有一条路回到「再唤一位」 */
-    $('#wakeAnother')?.addEventListener('click', () => {
-      document.querySelector('.awaken-view')?.classList.remove('distilling');
+    $('#againAwaken')?.addEventListener('click', () => {
+      document.querySelector('#awakenView')?.classList.remove('is-running');
       root.innerHTML = '';
-      if (nameInput) {
-        nameInput.disabled = false;
-        nameInput.value = '';
+      const input = $('#nameInput');
+      if (input) {
+        input.value = '';
+        input.disabled = false;
+        input.focus();
       }
-      modeButtons.forEach((b) => (b.disabled = false));
+      document.querySelectorAll('#modeSwitch button').forEach((b) => (b.disabled = false));
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      setTimeout(() => nameInput?.focus(), 320);
     });
   }
 }
-
 /* ---------------- 对话页 ---------------- */
 
 async function renderChat(hash, signal) {
@@ -588,7 +651,7 @@ async function renderChat(hash, signal) {
           <div class="composer-row">
             <div class="composer-hint">
               <label class="toggle-mem" title="开启后，可从你发送的消息提取长期记忆">
-                <input type="checkbox" id="memToggle" /><span class="sw"></span>允许保存长期记忆
+                <input type="checkbox" id="memToggle" checked /><span class="sw"></span>允许保存长期记忆
               </label>
               <span>Enter 发送 · Shift+Enter 换行</span>
             </div>
@@ -754,6 +817,13 @@ async function renderChat(hash, signal) {
             acc = ev.replace ? ev.text : acc + ev.text;
             bubble.textContent = acc;
             scrollThread();
+          } else if (ev.type === 'fidelity') {
+            const line = document.createElement('div');
+            line.className = 'fid-line';
+            const label = ev.repaired ? '经人格保真审查改写' : '人格保真校验通过';
+            const detail = ev.repaired && ev.hits?.length ? `（${ev.hits.slice(0, 2).join('、')}）` : '';
+            line.innerHTML = `<span class="fid-dot"></span>${esc(label + detail)}`;
+            aiWrap.insertBefore(line, aiWrap.querySelector('.trace-bar'));
           } else if (ev.type === 'sources') {
             bubble.classList.remove('typing');
             if (ev.items?.length) renderSources(aiWrap, ev.items);
