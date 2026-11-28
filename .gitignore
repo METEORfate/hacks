@@ -11,3 +11,4 @@ assets/source/
 .e2e-*.mjs
 server*.log
 .shot-*.png
+.server.log
