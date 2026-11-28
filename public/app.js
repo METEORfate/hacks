@@ -84,7 +84,7 @@ const portrait = (p, cls = '', initialClass = '') => {
     return `<div class="${cls}"><div class="${initialClass}">${esc(initial)}</div>
       <img src="${esc(src)}" alt="${esc(p.name)}" loading="lazy" onerror="this.remove()" /></div>`;
   }
-  return `<div class="${cls}"><div class="${initialClass}">${esc(initial)}</div></div>`;
+  return `<div class="${cls} no-img"><div class="${initialClass}">${esc(initial)}</div></div>`;
 };
 
 /* ---------------- 路由 ---------------- */
@@ -261,7 +261,7 @@ async function renderHome(_hash, signal) {
   </section>` : ''}
   `;
 
-  $('#homeGrid').innerHTML = presets.map(cardHTML).join('') + awakenCardHTML();
+  $('#homeGrid').innerHTML = presets.slice(0, 3).map(cardHTML).join('') + awakenCardHTML();
 }
 
 function cardHTML(p) {
@@ -534,7 +534,8 @@ async function startDistill(name, quick, signal) {
 
   function showResult(persona, elapsed, existing) {
     const p = persona;
-    if (existing) root.querySelector('.ritual-body').hidden = true;
+    /* 结果出来就收掉左栏：传送门是 sticky，留着会浮在结果卡上把画像遮住 */
+    root.querySelector('.ritual')?.classList.add('is-done');
     const portal = $('#portalStatus');
     if (portal) portal.textContent = existing ? '已在故人阁' : '已苏醒';
     $('#resultRoot').innerHTML = `
@@ -546,15 +547,21 @@ async function startDistill(name, quick, signal) {
         <div class="result-info">
           <div class="eyebrow">${existing ? '已在此等候' : '已苏醒'}</div>
           <h3>${esc(p.name)}</h3>
-          <div class="meta">${esc(p.dynasty || '')} ${esc(p.years || '')} · ${esc(p.courtesy || '')}</div>
-          <div class="r-title">${esc(p.title || '')}</div>
-          <p class="r-intro">${esc(p.intro || '')}</p>
-          <div class="pc-tags" style="margin-top:14px">${(p.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+          <div class="meta">${[p.dynasty, p.years, p.courtesy].filter(Boolean).map(esc).join(' · ')}</div>
+          ${p.title ? `<div class="r-title">${esc(p.title)}</div>` : ''}
+          ${p.intro
+            ? `<p class="r-intro">${esc(p.intro)}</p>`
+            : p.quote
+              ? `<blockquote class="r-quote">${esc(p.quote)}</blockquote>`
+              : ''}
+          ${(p.tags || []).length
+            ? `<div class="pc-tags" style="margin-top:14px">${p.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>`
+            : ''}
           <div class="result-actions">
             <a class="btn btn-ink" href="#/chat/${esc(p.id)}">与他对话 →</a>
             <button class="btn" id="againAwaken" type="button">再唤醒一位</button>
             <a class="btn" href="#/hall">返回故人阁</a>
-            <span class="hall-count">${existing ? '已在故人阁' : `已保存 · 耗时 ${elapsed} 秒`}</span>
+            ${existing ? '' : `<span class="hall-count">已保存 · 耗时 ${elapsed} 秒</span>`}
           </div>
           <details class="skill-peek">
             <summary>查看蒸馏出的 SKILL.md（人物思想档案）</summary>
@@ -589,7 +596,7 @@ async function startDistill(name, quick, signal) {
     });
     toast(existing ? `${p.name}已在故人阁` : `${p.name}已入驻故人阁`);
     state.personas = [];
-    $('#resultRoot').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('#resultRoot').scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('#againAwaken')?.addEventListener('click', () => {
       document.querySelector('#awakenView')?.classList.remove('is-running');
       root.innerHTML = '';
