@@ -3,6 +3,7 @@ import 'dotenv/config';
 const BASE = (process.env.LLM_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
 const KEY = process.env.LLM_API_KEY || '';
 const MODEL = process.env.LLM_MODEL || 'deepseek-chat';
+const TIMEOUT_MS = 90_000;
 
 if (!KEY) console.warn('[echoes] 未检测到 LLM_API_KEY，请检查 .env');
 
@@ -12,6 +13,8 @@ function endpoint(path) {
 }
 
 async function request(body, signal) {
+  if (!KEY) throw new Error('未配置 LLM_API_KEY');
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const res = await fetch(endpoint('/chat/completions'), {
     method: 'POST',
     headers: {
@@ -19,11 +22,10 @@ async function request(body, signal) {
       Authorization: `Bearer ${KEY}`,
     },
     body: JSON.stringify({ model: MODEL, ...body }),
-    signal,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`LLM ${res.status}: ${text.slice(0, 300)}`);
+    throw new Error(`模型服务返回 HTTP ${res.status}`);
   }
   return res;
 }
@@ -49,24 +51,28 @@ export async function stream({ messages, temperature = 0.7, maxTokens = 1600, on
       if (!t.startsWith('data:')) continue;
       const payload = t.slice(5).trim();
       if (!payload || payload === '[DONE]') continue;
+      let json;
       try {
-        const json = JSON.parse(payload);
-        const delta = json.choices?.[0]?.delta?.content || '';
-        if (delta) {
-          full += delta;
-          onToken?.(delta, full);
-        }
+        json = JSON.parse(payload);
       } catch {
         /* 忽略心跳等非 JSON 片段 */
+        continue;
+      }
+      if (json.error) throw new Error('模型服务中断流式响应');
+      const delta = json.choices?.[0]?.delta?.content;
+      if (typeof delta === 'string' && delta) {
+        full += delta;
+        onToken?.(delta, full);
       }
     }
   }
+  if (!full.trim()) throw new Error('模型未返回正文');
   return full;
 }
 
 /** 非流式调用，返回文本 */
-export async function complete({ messages, temperature = 0.7, maxTokens = 1200 }) {
-  const res = await request({ messages, temperature, max_tokens: maxTokens, stream: false });
+export async function complete({ messages, temperature = 0.7, maxTokens = 1200, signal }) {
+  const res = await request({ messages, temperature, max_tokens: maxTokens, stream: false }, signal);
   const json = await res.json();
   return json.choices?.[0]?.message?.content || '';
 }
@@ -81,11 +87,10 @@ function extractJSON(raw) {
 }
 
 /** 要求模型返回 JSON 对象，失败自动重试一次 */
-export async function completeJSON({ messages, temperature = 0.4, maxTokens = 1600 }) {
+export async function completeJSON({ messages, temperature = 0.4, maxTokens = 1600, signal }) {
   let lastErr;
   for (let i = 0; i < 2; i++) {
-    try {
-      const raw = await complete({
+    const raw = await complete({
         messages:
           i === 0
             ? messages
@@ -95,7 +100,9 @@ export async function completeJSON({ messages, temperature = 0.4, maxTokens = 16
               ],
         temperature: i === 0 ? temperature : 0.2,
         maxTokens,
-      });
+        signal,
+    });
+    try {
       return extractJSON(raw);
     } catch (e) {
       lastErr = e;

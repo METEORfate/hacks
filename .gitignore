@@ -4,3 +4,7 @@ apikey.txt
 backend/data/
 *.log
 .DS_Store
+.shot-*.png
+.DS_Store
+.workbuddy/
+assets/source/

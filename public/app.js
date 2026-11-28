@@ -1,0 +1,867 @@
+/* 故人 · Echoes — 前端应用 */
+const $ = (sel, root = document) => root.querySelector(sel);
+const app = $('#app');
+const toasts = $('#toasts');
+
+const esc = (s = '') =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const state = {
+  personas: [],
+  invited: '',
+};
+let pageController;
+
+/* ---------------- 基础工具 ---------------- */
+
+function toast(text, err = false) {
+  const el = document.createElement('div');
+  el.className = `toast${err ? ' err' : ''}`;
+  el.textContent = text;
+  toasts.appendChild(el);
+  setTimeout(() => {
+    el.style.transition = 'opacity .4s ease, transform .4s ease';
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(8px)';
+    setTimeout(() => el.remove(), 400);
+  }, 4200);
+}
+
+async function getJSON(url, opts) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);
+  return data;
+}
+
+/** SSE 流式请求 */
+async function postStream(url, body, onEvent, signal) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `请求失败 (${res.status})`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finished = false;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const frames = buffer.split('\n\n');
+    buffer = frames.pop() || '';
+    for (const frame of frames) {
+      const line = frame.split('\n').find((l) => l.startsWith('data:'));
+      if (!line) continue;
+      const event = JSON.parse(line.slice(5).trim());
+      if (event.type === 'error') throw new Error(event.message);
+      onEvent(event);
+      if (event.type === 'done') finished = true;
+    }
+  }
+  if (!finished) throw new Error('连接提前结束，请重试');
+}
+
+const portrait = (p, cls = '', initialClass = '') => {
+  const initial = (p.name || '故').slice(0, 1);
+  if (p.portrait) {
+    return `<div class="${cls}"><div class="${initialClass}">${esc(initial)}</div>
+      <img src="${esc(p.portrait)}" alt="${esc(p.name)}" loading="lazy" onerror="this.remove()" /></div>`;
+  }
+  return `<div class="${cls}"><div class="${initialClass}">${esc(initial)}</div></div>`;
+};
+
+/* ---------------- 路由 ---------------- */
+
+const routes = [
+  { re: /^#?\/?$/, view: renderHome },
+  { re: /^#\/hall$/, view: renderHall },
+  { re: /^#\/awaken$/, view: renderAwaken },
+  { re: /^#\/chat\/(.+)$/, view: renderChat },
+  { re: /^#\/round$/, view: renderRound },
+];
+
+async function router() {
+  pageController?.abort();
+  pageController = new AbortController();
+  const { signal } = pageController;
+  const hash = location.hash || '#/';
+  const hit = routes.find((r) => r.re.test(hash));
+  if (!hit) {
+    location.hash = '#/';
+    return;
+  }
+  document.querySelectorAll('.nav-links a').forEach((a) => a.classList.remove('active'));
+  const key = hash.startsWith('#/hall') ? 'hall' : hash.startsWith('#/round') ? 'round' : hash.startsWith('#/awaken') ? 'awaken' : '';
+  if (key) $(`[data-nav="${key}"]`)?.classList.add('active');
+  app.innerHTML = '';
+  window.scrollTo({ top: 0 });
+  try {
+    await hit.view(hash, signal);
+  } catch (e) {
+    if (signal.aborted) return;
+    app.innerHTML = `<div class="wrap"><div class="error-box" style="margin-top:80px">
+      <span>页面加载失败：${esc(e.message)}</span>
+      <button class="btn btn-sm" onclick="location.reload()">重新加载</button></div></div>`;
+  }
+}
+
+async function loadPersonas(signal) {
+  const data = await getJSON('/api/personas', { signal });
+  state.personas = data.personas || [];
+  return state.personas;
+}
+
+/* ---------------- 首页 ---------------- */
+
+async function renderHome(_hash, signal) {
+  if (!state.personas.length) await loadPersonas(signal);
+  signal.throwIfAborted();
+  const presets = state.personas.filter((p) => p.source === 'preset');
+  const distilled = state.personas.filter((p) => p.source === 'distilled');
+
+  app.innerHTML = `
+  <section class="wrap hero">
+    <div>
+      <div class="eyebrow">屏幕里的故人 · 四川大学黑客松</div>
+      <h1>让逝去的人物，<br />以<em>思想</em>的形式<br />重新归来。</h1>
+      <p class="lede">
+        遇到学业失意或职业抉择时，试着问一问苏轼、李白或王阳明。用同一个问题，听听三种截然不同的回答。
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-ink" href="#/hall">走进故人阁 <span>→</span></a>
+        <a class="btn" href="#/awaken">唤醒一位故人</a>
+      </div>
+      <div class="hero-stats">
+        <div><b>${state.personas.length}</b><span>位已苏醒的故人</span></div>
+        <div><b>${state.personas.reduce((n, p) => n + (p.works?.length || 0), 0)}</b><span>部被引用的原作</span></div>
+        <div><b>千年</b><span>可跨越的思想距离</span></div>
+      </div>
+    </div>
+    <div class="hero-art">
+      <div class="ink-frame">
+        <img class="hero-photo" src="/assets/hero-ink.jpg" alt="水墨山水" fetchpriority="high" />
+      </div>
+      <div class="art-seal">故人<br />归来</div>
+      <div class="art-caption">思想不死，只是换了说话的人</div>
+    </div>
+  </section>
+
+  <section class="wrap section">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow">故人阁</div>
+        <h2>他们已在此等候</h2>
+      </div>
+      <p>每位故人都完成了独立的思维蒸馏：核心价值观有排序，心智模型有运作方式，表达有边界。</p>
+    </div>
+    <div class="persona-grid" id="homeGrid"></div>
+  </section>
+
+  <section class="wrap section" style="padding-top:0">
+    <div class="tenets">
+      <div class="tenet">
+        <h4>人物思想档案</h4>
+        <p>人物依据独立的价值观、心智模型和决策启发式作出判断。</p>
+      </div>
+      <div class="tenet">
+        <h4>查看思想依据</h4>
+        <p>有相关档案依据时，可展开查看作品或经历。面对现代问题的观点会标为推演。</p>
+      </div>
+      <div class="tenet">
+        <h4>他会记住你</h4>
+        <p>对话中经你允许保存的经历与困惑，会成为下一次交流的上下文。人物因此从一次性问答，变成持续的陪伴。</p>
+      </div>
+    </div>
+  </section>
+
+  ${distilled.length ? `<section class="wrap section" style="padding-top:0">
+    <div class="section-head">
+      <div><div class="eyebrow">你唤醒的</div><h2>为你而来的人</h2></div>
+      <a class="btn btn-sm" href="#/hall">全部故人 →</a>
+    </div>
+    <div class="persona-grid">${distilled.slice(0, 3).map(cardHTML).join('')}</div>
+  </section>` : ''}
+  `;
+
+  $('#homeGrid').innerHTML = presets.map(cardHTML).join('') + awakenCardHTML();
+}
+
+function cardHTML(p) {
+  const isNew = p.source === 'distilled';
+  return `
+  <a class="persona-card" href="#/chat/${encodeURIComponent(p.id)}">
+    ${portrait(p, 'pc-portrait', 'pc-initial')}
+    <div class="pc-era">${esc(p.dynasty || '')} ${esc(p.years || '')}</div>
+    ${isNew ? '<div class="pc-badge">新唤醒</div>' : ''}
+    <div class="pc-body">
+      <div class="pc-name"><h3>${esc(p.name)}</h3><span>${esc(p.courtesy || '')}</span></div>
+      <div class="pc-title">${esc(p.title || '')}</div>
+      <p class="pc-intro">${esc(p.intro || '')}</p>
+      <div class="pc-tags">${(p.tags || []).slice(0, 3).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+      <div class="pc-foot"><span>与之对话</span><span class="arrow">→</span></div>
+    </div>
+  </a>`;
+}
+
+const awakenCardHTML = () => `
+  <a class="awaken-card" href="#/awaken">
+    <div class="plus">＋</div>
+    <h4>唤醒一位故人</h4>
+    <p>输入名字，为他重建一套思想体系</p>
+  </a>`;
+
+/* ---------------- 故人阁 ---------------- */
+
+async function renderHall(_hash, signal) {
+  if (!state.personas.length) await loadPersonas(signal);
+  signal.throwIfAborted();
+  app.innerHTML = `
+  <section class="wrap">
+    <div class="page-head">
+      <div class="eyebrow">Hall of Echoes</div>
+      <h1>故人阁</h1>
+      <p>这里存放着你拥有的人物。每一位都带着自己的价值观与记忆，不会彼此混同。</p>
+    </div>
+    <div class="hall-tools">
+      <label class="search">
+        <span class="ico">⌕</span>
+        <input id="q" type="search" placeholder="搜索姓名、朝代或思想关键词" autocomplete="off" />
+      </label>
+      <span class="hall-count" id="count"></span>
+      <a class="btn btn-sm btn-ink" href="#/awaken">唤醒新故人</a>
+    </div>
+    <div class="persona-grid" id="hallGrid" style="padding-bottom:60px"></div>
+  </section>`;
+
+  const draw = (kw = '') => {
+    const k = kw.trim().toLowerCase();
+    const list = state.personas.filter((p) =>
+      !k
+        ? true
+        : [p.name, p.courtesy, p.dynasty, p.title, p.intro, ...(p.tags || [])]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(k)
+    );
+    $('#count').textContent = `${list.length} 位故人`;
+    $('#hallGrid').innerHTML =
+      list.map(cardHTML).join('') + (k ? '' : awakenCardHTML()) ||
+      '<div class="empty-hall">没有找到对应的故人。换个关键词，或者唤醒他。</div>';
+    if (!list.length) {
+      $('#hallGrid').innerHTML = '<div class="empty-hall">没有找到对应的故人。换个关键词，或者亲手唤醒他。</div>';
+    }
+  };
+  draw();
+  $('#q').addEventListener('input', (e) => draw(e.target.value));
+}
+
+/* ---------------- 唤醒页 ---------------- */
+
+const SUGGEST = ['杜甫', '庄子', '辛弃疾', '陶渊明', '李清照', '曹操'];
+
+function renderAwaken(_hash, signal) {
+  app.innerHTML = `
+  <section class="wrap awaken-view">
+    <div class="awaken-head">
+      <div class="eyebrow">Awakening</div>
+      <h1>你想见谁？</h1>
+      <p>输入历史人物的姓名，生成一份包含价值观、思维方式和参考资料的人物档案。</p>
+    </div>
+
+    <form class="name-form" id="nameForm">
+      <input id="nameInput" aria-label="历史人物姓名" placeholder="输入人物姓名，如 杜甫" maxlength="40" autocomplete="off" required />
+      <button class="btn btn-cinnabar" type="submit" id="wakeBtn">唤醒 →</button>
+    </form>
+
+    <div class="mode-row">
+      <span>蒸馏方式</span>
+      <div class="mode-switch" id="modeSwitch">
+        <button class="on" data-quick="1" aria-pressed="true">快速蒸馏</button>
+        <button data-quick="0" aria-pressed="false">研究模式</button>
+      </div>
+      <span id="modeHint">用模型知识生成档案与参考候选</span>
+    </div>
+
+    <div class="suggest-names">
+      <span>试试：</span>
+      ${SUGGEST.map((n) => `<button data-name="${n}">${n}</button>`).join('')}
+    </div>
+
+    <div id="ritualRoot"></div>
+  </section>`;
+
+  let quick = true;
+  $('#modeSwitch').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    quick = btn.dataset.quick === '1';
+    document.querySelectorAll('#modeSwitch button').forEach((b) => {
+      b.classList.toggle('on', b === btn);
+      b.setAttribute('aria-pressed', String(b === btn));
+    });
+    $('#modeHint').textContent = quick
+      ? '用模型知识生成档案与参考候选'
+      : '尝试查阅公开百科条目，再生成研究笔记与档案';
+  });
+  document.querySelectorAll('[data-name]').forEach((b) =>
+    b.addEventListener('click', () => {
+      $('#nameInput').value = b.dataset.name;
+      $('#nameInput').focus();
+    })
+  );
+
+  $('#nameForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('#nameInput').value.trim();
+    if (!name) return toast('先写一个名字', true);
+    await startDistill(name, quick, signal);
+  });
+  $('#nameInput').focus();
+}
+
+const STAGES = [
+  { key: 'identify', label: '辨识身份', hint: '确认此人为谁，必要时排除同名' },
+  { key: 'research', label: '查阅公开资料', hint: '研究模式会尝试查阅百科生平' },
+  { key: 'distill', label: '蒸馏认知体系', hint: '提炼价值观、心智模型与决策方式' },
+  { key: 'verify', label: '检查档案完整性', hint: '检查思想档案和参考条目的结构' },
+  { key: 'save', label: '唤醒人物', hint: '写入故人阁，此后可随时对话' },
+];
+
+async function startDistill(name, quick, signal) {
+  const wakeBtn = $('#wakeBtn');
+  if (wakeBtn.disabled) return;
+  const root = $('#ritualRoot');
+  root.innerHTML = `
+  <div class="ritual">
+    <div class="ritual-body">
+      <div class="stage-list">${STAGES.map(
+        (s) => `<div class="stage" data-stage="${s.key}">
+          <div class="dot"></div>
+          <div>
+            <div class="s-label">${s.label}</div>
+            <div class="s-detail">${s.hint}</div>
+          </div>
+          <div class="s-status">等待</div>
+        </div>`
+      ).join('')}</div>
+      <div class="note-stream" id="noteStream" hidden></div>
+    </div>
+    <div id="resultRoot"></div>
+  </div>`;
+  wakeBtn.disabled = true;
+  wakeBtn.textContent = '唤醒中…';
+  root.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+  const noteEl = $('#noteStream');
+  let noteOpen = false;
+
+  try {
+    await postStream('/api/distill', { name, quick }, (ev) => {
+      if (ev.type === 'stage') {
+        const el = document.querySelector(`[data-stage="${ev.key}"]`);
+        if (!el) return;
+        if (ev.status === 'start') {
+          el.classList.add('active');
+          el.querySelector('.s-status').textContent = '进行中';
+        } else {
+          el.classList.remove('active');
+          el.classList.add('done');
+          el.querySelector('.s-status').textContent = ev.status === 'skipped' ? '已跳过' : '完成';
+          if (ev.detail) el.querySelector('.s-detail').textContent = ev.detail;
+          if (ev.note) el.querySelector('.s-detail').textContent += `　（${ev.note}）`;
+          if (ev.warnings?.length) {
+            el.querySelector('.s-detail').textContent += `　⚠ ${ev.warnings.join('；')}`;
+          }
+        }
+      } else if (ev.type === 'note') {
+        if (!noteOpen) {
+          noteOpen = true;
+          noteEl.hidden = false;
+        }
+        noteEl.textContent += ev.text;
+        noteEl.scrollTop = noteEl.scrollHeight;
+      } else if (ev.type === 'done') {
+        showResult(ev.persona, ev.elapsed, ev.existing);
+      }
+    }, signal);
+  } catch (e) {
+    if (!signal.aborted) showError(e.message);
+  } finally {
+    wakeBtn.disabled = false;
+    wakeBtn.textContent = '唤醒 →';
+  }
+
+  function showError(msg) {
+    const active = root.querySelector('.stage.active');
+    active?.classList.remove('active');
+    if (active) active.querySelector('.s-status').textContent = '中断';
+    const box = document.createElement('div');
+    box.className = 'error-box';
+    box.innerHTML = `<span>${esc(msg)}</span>
+      <button class="btn btn-sm" id="retryBtn">重试一次</button>`;
+    $('#resultRoot').appendChild(box);
+    box.querySelector('#retryBtn').addEventListener('click', () => {
+      box.remove();
+      startDistill(name, quick, signal);
+    });
+    toast(msg, true);
+  }
+
+  function showResult(persona, elapsed, existing) {
+    const p = persona;
+    if (existing) root.querySelector('.ritual-body').hidden = true;
+    $('#resultRoot').innerHTML = `
+      <div class="result-card">
+        ${portrait(p, 'result-portrait', 'pc-initial')}
+        <div class="result-info">
+          <h3>${esc(p.name)}</h3>
+          <div class="meta">${esc(p.dynasty || '')} ${esc(p.years || '')} · ${esc(p.courtesy || '')}</div>
+          <div class="r-title">${esc(p.title || '')}</div>
+          <p class="r-intro">${esc(p.intro || '')}</p>
+          <div class="pc-tags" style="margin-top:14px">${(p.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+          <div class="result-actions">
+            <a class="btn btn-ink" href="#/chat/${esc(p.id)}">与他对话 →</a>
+            <a class="btn" href="#/hall">返回故人阁</a>
+            <span class="hall-count">${existing ? '已在故人阁' : `已保存 · 耗时 ${elapsed} 秒`}</span>
+          </div>
+          <details class="skill-peek">
+            <summary>查看蒸馏出的 SKILL.md（人物思想档案）</summary>
+            <pre>${esc(p.skill || '')}</pre>
+          </details>
+        </div>
+      </div>`;
+    toast(existing ? `${p.name}已在故人阁` : `${p.name}已入驻故人阁`);
+    state.personas = [];
+    $('#resultRoot').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+/* ---------------- 对话页 ---------------- */
+
+async function renderChat(hash, signal) {
+  const id = encodeURIComponent(decodeURIComponent(hash.replace('#/chat/', '').split('?')[0]));
+  const data = await getJSON(`/api/personas/${id}`, { signal });
+  signal.throwIfAborted();
+  const p = data.persona;
+  let busy = false;
+
+  app.innerHTML = `
+  <div class="chat-view">
+    <aside class="chat-side" id="chatSide">
+      ${portrait(p, 'side-portrait', 'pc-initial')}
+      <div>
+        <div class="side-name">${esc(p.name)}</div>
+        <div class="side-meta">${esc(p.dynasty || '')} ${esc(p.years || '')} · ${esc(p.courtesy || '')}</div>
+      </div>
+      <div class="side-title">${esc(p.title || '')}</div>
+      ${p.source === 'preset' && p.quote ? `<div class="side-quote">${esc(p.quote)}</div>` : ''}
+      <div class="pc-tags">${(p.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+      <div class="side-block">
+        <h5><span>他记得的你</span><span id="memoryCount">${(p.memory || []).length}</span></h5>
+        <div class="mem-list" id="memList"></div>
+      </div>
+      <div class="side-block">
+        <h5><span>对话管理</span></h5>
+        <button class="btn btn-sm btn-ghost" id="clearChats" style="padding-left:0">清空对话记录</button>
+      </div>
+    </aside>
+
+    <section class="chat-main">
+      <div class="chat-top">
+        <div class="who"><span class="dot-live"></span>${esc(p.name)} <small>AI 模拟</small></div>
+        <div class="chat-tools">
+          <button class="btn btn-sm btn-ghost mobile-chat-side" id="showChatSide" aria-expanded="false" aria-controls="chatSide">记忆</button>
+          <a class="btn btn-sm btn-ghost" id="inviteRound" href="#/round">邀入千年圆桌</a>
+          <a class="btn btn-sm btn-ghost" href="#/hall">故人阁</a>
+        </div>
+      </div>
+      <div class="thread" id="thread"><div class="thread-inner" id="threadInner"></div></div>
+      <div class="composer">
+        <div class="composer-inner">
+          <div class="starters" id="starters"></div>
+          <textarea id="input" rows="1" maxlength="2000" aria-label="对话消息" placeholder="写下你想问的问题…"></textarea>
+          <div class="composer-row">
+            <div class="composer-hint">
+              <label class="toggle-mem" title="开启后，他会记住与你有关的事">
+                <input type="checkbox" id="memToggle" /><span class="sw"></span>允许保存长期记忆
+              </label>
+              <span>Enter 发送 · Shift+Enter 换行</span>
+            </div>
+            <button class="send-btn" id="sendBtn" aria-label="发送" title="发送">↑</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>`;
+
+  let memories = p.memory || [];
+  const memoryBox = $('#memList');
+  const memoryCount = $('#memoryCount');
+  drawMemory();
+  $('#showChatSide').addEventListener('click', (event) => {
+    const opened = $('.chat-view').classList.toggle('show-chat-side');
+    event.currentTarget.setAttribute('aria-expanded', String(opened));
+  });
+  $('#inviteRound').addEventListener('click', () => { state.invited = p.id; });
+
+  const inner = $('#threadInner');
+  const chats = (p.chats || []).filter((m) => m.role === 'user' || m.role === 'assistant');
+  if (chats.length) {
+    chats.forEach((m) => appendMessage(m.role, m.content, m.sources || []));
+  } else {
+    inner.innerHTML = `<div class="chat-empty">
+      <div class="big">${esc(p.name)}</div>
+      <p>${esc(p.intro || '')}</p>
+    </div>`;
+  }
+  scrollThread();
+
+  const starters = $('#starters');
+  (p.starters || []).forEach((s) => {
+    const b = document.createElement('button');
+    b.className = 'starter';
+    b.textContent = s;
+    b.addEventListener('click', () => {
+      $('#input').value = s;
+      send();
+    });
+    starters.appendChild(b);
+  });
+
+  const input = $('#input');
+  const sendBtn = $('#sendBtn');
+  const memoryToggle = $('#memToggle');
+  const clearBtn = $('#clearChats');
+  input.addEventListener('input', () => {
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      send();
+    }
+  });
+  sendBtn.addEventListener('click', () => send());
+  clearBtn.addEventListener('click', async () => {
+    if (!confirm('清空与这位故人的全部对话记录？（记忆不会被删除）')) return;
+    try {
+      await getJSON(`/api/personas/${id}/chats`, { method: 'DELETE', signal });
+      inner.innerHTML = `<div class="chat-empty"><div class="big">${esc(p.name)}</div><p>对话已清空。</p></div>`;
+    } catch (error) {
+      if (!signal.aborted) toast(error.message, true);
+    }
+  });
+
+  function scrollThread() {
+    const t = $('#thread');
+    if (t) requestAnimationFrame(() => (t.scrollTop = t.scrollHeight));
+  }
+
+  function appendMessage(role, text, sources = []) {
+    const empty = inner.querySelector('.chat-empty');
+    if (empty) empty.remove();
+
+    const wrap = document.createElement('div');
+    wrap.className = `msg msg-${role === 'user' ? 'user' : 'ai'}`;
+    if (role === 'user') {
+      wrap.innerHTML = `<div class="who-line">你</div><div class="bubble">${esc(text)}</div>`;
+    } else {
+      wrap.innerHTML = `<div class="who-line">${esc(p.name)}</div>
+        <div class="bubble"></div>
+        <div class="trace-bar"></div>`;
+      wrap.querySelector('.bubble').textContent = text;
+      if (sources.length) renderSources(wrap, sources);
+    }
+    inner.appendChild(wrap);
+    scrollThread();
+    return wrap;
+  }
+
+  function renderSources(wrap, sources) {
+    const bar = wrap.querySelector('.trace-bar');
+    bar.innerHTML = '';
+    sources.forEach((s) => {
+      const isInfer = (s.basis || '') === '推演';
+      const chip = document.createElement('button');
+      chip.className = 'trace-chip';
+      const label = !isInfer && p.source === 'distilled' && s.quote ? '引文待核' : s.basis || '参考';
+      chip.innerHTML = `<span class="b ${isInfer ? 'infer' : ''}">${esc(label)}</span>${esc(s.title || '依据')}`;
+      chip.addEventListener('click', () => {
+        let panel = wrap.querySelector('.trace-panel');
+        if (panel) {
+          panel.remove();
+          return;
+        }
+        panel = document.createElement('div');
+        panel.className = 'trace-panel';
+        panel.innerHTML =
+          sources
+            .map(
+              (s) => `<div class="trace-item">
+            <div class="t-head"><span class="t-title">${esc(s.title || '')}</span>
+              <span class="t-src">${s.source ? esc(s.source) : ''}</span></div>
+            ${s.url?.startsWith('https://zh.wikipedia.org/') ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">查看资料 ↗</a>` : ''}
+            ${s.quote ? `<div class="t-quote">「${esc(s.quote)}」</div>` : ''}
+            <div class="t-note">${esc(s.note || '')}</div></div>`
+            )
+            .join('') +
+          `<div class="trace-note-warn">回答为 AI 模拟。${p.source === 'distilled' ? '模型提供的引文候选需对照原作复核。' : '「推演」指以人物思想解释现代议题。'}</div>`;
+        bar.after(panel);
+        scrollThread();
+      });
+      bar.appendChild(chip);
+    });
+  }
+
+  async function send() {
+    if (busy) return;
+    const text = input.value.trim();
+    if (!text) return;
+    busy = true;
+    input.value = '';
+    input.style.height = 'auto';
+    sendBtn.disabled = true;
+    clearBtn.disabled = true;
+
+    const userWrap = appendMessage('user', text);
+    const aiWrap = appendMessage('assistant', '');
+    const bubble = aiWrap.querySelector('.bubble');
+    bubble.classList.add('typing');
+
+    let acc = '';
+    try {
+      await postStream(
+        '/api/chat',
+        { personaId: p.id, message: text, memoryEnabled: memoryToggle.checked },
+        (ev) => {
+          if (ev.type === 'delta') {
+            acc += ev.text;
+            bubble.textContent = acc;
+            scrollThread();
+          } else if (ev.type === 'sources') {
+            bubble.classList.remove('typing');
+            if (ev.items?.length) renderSources(aiWrap, ev.items);
+          } else if (ev.type === 'memory') {
+            memories = [...memories, ...ev.items];
+            drawMemory();
+            toast('已保存长期记忆');
+          } else if (ev.type === 'done') {
+            bubble.textContent = ev.answer;
+          }
+        }, signal
+      );
+    } catch (e) {
+      if (signal.aborted) return;
+      bubble.textContent = acc || '（连接中断）';
+      const box = document.createElement('div');
+      box.className = 'error-box';
+      box.innerHTML = `<span>${esc(e.message)}</span><button class="btn btn-sm">重试</button>`;
+      box.querySelector('button').addEventListener('click', () => {
+        if (busy) return;
+        userWrap.remove();
+        aiWrap.remove();
+        input.value = text;
+        send();
+      });
+      aiWrap.appendChild(box);
+    } finally {
+      bubble.classList.remove('typing');
+      busy = false;
+      sendBtn.disabled = false;
+      clearBtn.disabled = false;
+      if (!signal.aborted) scrollThread();
+    }
+  }
+  function drawMemory() {
+    memoryCount.textContent = memories.length;
+    memoryBox.innerHTML = memories.map((m) => `<div class="mem-item">
+      <span class="k">${esc(m.kind || '记忆')}</span><span>${esc(m.text)}</span>
+      <button class="x" data-memory="${esc(m.id)}" aria-label="删除记忆">×</button></div>`).join('') ||
+      '<div class="mem-empty">开启长期记忆后，可在这里查看和删除保存的内容。</div>';
+    memoryBox.querySelectorAll('[data-memory]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        if (busy) return toast('请等待当前回复完成', true);
+        button.disabled = true;
+        try {
+          const data = await getJSON(`/api/personas/${id}/memory/${encodeURIComponent(button.dataset.memory)}`, { method: 'DELETE', signal });
+          memories = data.memory;
+          drawMemory();
+        } catch (error) {
+          if (!signal.aborted) toast(error.message, true);
+          button.disabled = false;
+        }
+      });
+    });
+  }
+}
+
+/* ---------------- 千年圆桌 ---------------- */
+
+const TOPICS = [
+  '年轻人应该追求高薪，还是追求理想？',
+  '人应该如何面对一次又一次的失败？',
+  '当所有人都劝你务实，你还要不要坚持？',
+  'AI 时代，人最该保住的是什么？',
+];
+
+async function renderRound(_hash, signal) {
+  if (!state.personas.length) await loadPersonas(signal);
+  signal.throwIfAborted();
+  const picked = new Set(state.invited ? [state.invited] : []);
+  state.invited = '';
+  let running = false;
+
+  app.innerHTML = `
+  <section class="wrap round-view">
+    <div class="page-head">
+      <div class="eyebrow">Roundtable across a thousand years</div>
+      <h1>千年圆桌</h1>
+      <p>邀请两至三位故人讨论同一个问题，看看各自的价值判断如何改变答案。</p>
+    </div>
+
+    <div class="round-setup">
+      <div>
+        <h5 style="font-size:11px;letter-spacing:.2em;color:var(--muted);margin:0 0 14px">选择入席者（2–3 位）</h5>
+        <div class="pick-list" id="pickList">
+          ${state.personas
+            .map(
+              (p) => `<button type="button" class="pick${picked.has(p.id) ? ' on' : ''}" data-id="${esc(p.id)}" aria-pressed="${picked.has(p.id)}">
+              ${portrait(p, 'pk-portrait', 'pk-portrait')}
+              <div><div class="pk-name">${esc(p.name)}</div>
+              <div class="pk-sub">${esc(p.dynasty || '')} · ${esc(p.title || '')}</div></div>
+              <div class="pk-check">✓</div></button>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <div>
+        <div class="topic-box">
+          <h5>议题</h5>
+          <textarea id="topicInput" rows="2" maxlength="400" aria-label="圆桌议题" placeholder="写下你想让他们争论的问题…"></textarea>
+          <div class="topic-presets">
+            ${TOPICS.map((t) => `<button data-topic="${esc(t)}">· ${esc(t)}</button>`).join('')}
+          </div>
+        </div>
+        <button class="btn btn-ink" id="startRound" style="width:100%;margin-top:16px">开席 →</button>
+        <p style="font-size:11.5px;color:var(--muted);margin-top:10px;line-height:1.8">
+          两轮发言：先各自立论，再互相质疑，最后由主持人指出真正的分歧所在。
+        </p>
+      </div>
+    </div>
+
+    <div class="round-transcript" id="transcript"></div>
+  </section>`;
+
+  $('#pickList').addEventListener('click', (e) => {
+    const el = e.target.closest('.pick');
+    if (!el || running) return;
+    const id = el.dataset.id;
+    if (picked.has(id)) {
+      picked.delete(id);
+    } else {
+      if (picked.size >= 3) return toast('圆桌最多三位', true);
+      picked.add(id);
+    }
+    el.classList.toggle('on', picked.has(id));
+    el.setAttribute('aria-pressed', String(picked.has(id)));
+  });
+
+  document.querySelectorAll('[data-topic]').forEach((b) =>
+    b.addEventListener('click', () => {
+      $('#topicInput').value = b.dataset.topic;
+    })
+  );
+
+  $('#startRound').addEventListener('click', startRound);
+
+  async function startRound() {
+    const topic = $('#topicInput').value.trim();
+    if (picked.size < 2) return toast('至少请两位故人入席', true);
+    if (!topic) return toast('先写一个议题', true);
+    if (running) return;
+
+    running = true;
+    const btn = $('#startRound');
+    btn.disabled = true;
+    btn.textContent = '论辩中…';
+
+    const box = $('#transcript');
+    box.innerHTML = `<div class="round-status" id="status"><div class="spinner"></div><span>正在请他们入席…</span></div>`;
+    const turns = new Map();
+    let current = null;
+
+    const setStatus = (t) => {
+      const s = $('#status span', box);
+      if (s) s.textContent = t;
+    };
+
+    try {
+      await postStream('/api/roundtable', { personaIds: [...picked], topic }, (ev) => {
+        if (ev.type === 'speaker') {
+          const p = state.personas.find((x) => x.id === ev.id) || { name: ev.name };
+          const key = `${ev.id}-${ev.round}`;
+          const el = document.createElement('div');
+          el.className = `turn${ev.id === 'moderator' ? ' turn-moderator' : ''}`;
+          el.innerHTML = `
+            <div class="turn-head">
+              ${ev.id === 'moderator' ? '<div class="turn-avatar">主</div>' : portrait(p, 'turn-avatar', 'turn-avatar')}
+              <span class="turn-name">${esc(ev.name)}</span>
+              <span class="turn-round">${ev.round === 1 ? '第一轮 · 立论' : ev.round === 2 ? '第二轮 · 回应' : '总结'}</span>
+            </div>
+            <div class="turn-body typing"></div>`;
+          box.appendChild(el);
+          turns.set(key, el.querySelector('.turn-body'));
+          current = key;
+          setStatus(ev.id === 'moderator' ? '主持人正在总结…' : `${ev.name}正在说话…`);
+          el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        } else if (ev.type === 'delta') {
+          const key =
+            ev.id === 'moderator'
+              ? 'moderator-3'
+              : [...turns.keys()].filter((k) => k.startsWith(`${ev.id}-`)).pop();
+          const body = turns.get(key) || turns.get(current);
+          if (body) {
+            body.textContent += ev.text;
+          }
+        } else if (ev.type === 'turn_end') {
+          const el = turns.get(`${ev.id}-${ev.round}`);
+          el?.classList.remove('typing');
+        } else if (ev.type === 'done') {
+          turns.forEach((el) => el.classList.remove('typing'));
+          $('#status', box)?.remove();
+        }
+      }, signal);
+      btn.textContent = '再开一席';
+    } catch (e) {
+      if (signal.aborted) return;
+      turns.forEach((el) => el.classList.remove('typing'));
+      $('#status', box)?.remove();
+      const error = document.createElement('p');
+      error.className = 'error-box';
+      error.textContent = e.message;
+      box.appendChild(error);
+      btn.textContent = '重试圆桌';
+    } finally {
+      running = false;
+      btn.disabled = false;
+    }
+  }
+}
+
+/* ---------------- 启动 ---------------- */
+
+window.addEventListener('scroll', () => {
+  $('#nav').classList.toggle('scrolled', window.scrollY > 12);
+});
+
+window.addEventListener('hashchange', router);
+router();

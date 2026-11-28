@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>故人 · Echoes — 让逝去的人物，以思想的形式重新归来</title>
+<meta name="description" content="故人 Echoes：通过人物思维蒸馏，让苏轼、李白、王阳明以思想的形式重新归来，与你持续对话。" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="nav" id="nav">
+  <a class="brand" href="#/">
+    <span class="seal">故</span>
+    <span class="brand-text">
+      <b>故人</b>
+      <i>ECHOES</i>
+    </span>
+  </a>
+  <nav class="nav-links">
+    <a href="#/hall" data-nav="hall">故人阁</a>
+    <a href="#/round" data-nav="round">千年圆桌</a>
+    <a href="#/awaken" data-nav="awaken">唤醒故人</a>
+  </nav>
+  <a class="btn btn-ink nav-cta" href="#/awaken">唤醒一位故人</a>
+</header>
+
+<main id="app"></main>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div>
+      <div class="footer-brand">故人 · Echoes</div>
+      <p>让历史不再只是书本上的文字，让思想不再受限于时间。</p>
+    </div>
+    <div class="footer-meta">
+      <span>人物思维蒸馏 · 参考 Nuwa.skill</span>
+      <span>对话为 AI 模拟 · 引文请对照出处</span>
+      <span>TRAE on Campus · 四川大学</span>
+    </div>
+  </div>
+</footer>
+
+<div class="toast-stack" id="toasts" aria-live="polite"></div>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

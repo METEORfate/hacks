@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(__dirname, '..');
 export const PERSONA_DIR = path.join(ROOT, 'personas');
-export const DATA_DIR = path.join(ROOT, 'backend', 'data');
+export const DATA_DIR = process.env.ECHOES_DATA_DIR
+  ? path.resolve(process.env.ECHOES_DATA_DIR)
+  : path.join(ROOT, 'backend', 'data');
 export const GEN_DIR = path.join(DATA_DIR, 'personas');
 
 for (const dir of [DATA_DIR, GEN_DIR, path.join(DATA_DIR, 'chats'), path.join(DATA_DIR, 'memory')]) {
@@ -22,7 +25,13 @@ const readJSON = (p, fallback = null) => {
 
 const writeJSON = (p, data) => {
   fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, JSON.stringify(data, null, 2), 'utf8');
+  const temp = `${p}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(temp, p);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 };
 
 /** 读取预置人物（personas/<id>/meta.json + SKILL.md） */
@@ -112,7 +121,7 @@ export function addMemories(personaId, items) {
   const existing = new Set(list.map((m) => m.text));
   const added = [];
   for (const item of items) {
-    const text = (item.text || '').trim();
+    const text = typeof item?.text === 'string' ? item.text.trim() : '';
     if (!text || text.length > 120 || existing.has(text)) continue;
     existing.add(text);
     const entry = {
