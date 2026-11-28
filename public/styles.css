@@ -269,6 +269,53 @@ p { margin: 0; }
 .hero-stats b { font-family: var(--serif); font-size: 24px; font-weight: 500; }
 .hero-stats span { font-size: 11.5px; letter-spacing: 0.16em; color: var(--muted); }
 
+/* ---------- 同一问题 · 三种回答 ---------- */
+.diff-section { padding-top: 0; }
+.diff-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.diff-card {
+  position: relative;
+  padding: 28px 30px 32px;
+  border-right: 1px solid var(--line);
+}
+.diff-card:last-child { border-right: none; }
+.diff-card::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 46px;
+  height: 2px;
+  background: var(--accent, var(--gold));
+}
+.diff-who {
+  font-family: var(--serif);
+  font-size: 19px;
+  letter-spacing: 0.14em;
+}
+.diff-line {
+  margin: 14px 0 10px;
+  font-family: var(--serif);
+  font-size: 15.5px;
+  line-height: 1.95;
+  color: var(--ink);
+}
+.diff-note {
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+.diff-footnote {
+  margin: 14px 0 0;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
 .hero-art {
   position: relative;
   aspect-ratio: 3 / 4;
@@ -613,6 +660,8 @@ p { margin: 0; }
   letter-spacing: 0.06em;
 }
 .suggest-names button:hover { border-color: var(--cinnabar); color: var(--cinnabar); }
+.name-form input:disabled { opacity: 0.55; }
+.mode-switch button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* 仪式：阶段时间线 */
 .ritual { max-width: 760px; margin: 56px auto 0; }
@@ -1275,6 +1324,9 @@ body.is-chat .footer { display: none; }
 }
 @media (max-width: 720px) {
   .wrap, .footer-inner { padding: 0 22px; }
+  .diff-strip { grid-template-columns: 1fr; }
+  .diff-card { padding: 22px 0 24px; border-right: none; border-bottom: 1px solid var(--line); }
+  .diff-card:last-child { border-bottom: none; }
   .nav { padding: 12px 22px; gap: 12px; }
   .nav-links { gap: 16px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
   .nav-links::-webkit-scrollbar { display: none; }
@@ -1439,12 +1491,17 @@ body.is-chat .footer { display: none; }
 
 /* ---------- 圆桌：开席后的议题条 ---------- */
 .round-topic-bar {
+  position: sticky;
+  top: 66px;
+  z-index: 6;
   display: flex;
   align-items: baseline;
   gap: 14px;
-  padding: 14px 0 16px;
+  padding: 12px 0 13px;
   margin-bottom: 6px;
   border-bottom: 1px solid var(--line);
+  background: rgba(244, 240, 230, 0.94);
+  backdrop-filter: blur(10px);
 }
 .rtb-label {
   flex: none;
