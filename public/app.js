@@ -825,7 +825,23 @@ async function renderRound(_hash, signal) {
     btn.textContent = '论辩中…';
 
     const box = $('#transcript');
+    /* 开席后收起选人表单：屏幕上只留议题与论辩记录 */
+    const setup = $('.round-setup');
+    if (setup) {
+      setup.insertAdjacentHTML(
+        'beforebegin',
+        `<div class="round-topic-bar" id="roundTopicBar">
+           <span class="rtb-label">议题</span>
+           <span class="rtb-text">${esc(topic)}</span>
+           <button type="button" class="rtb-change" id="changeTopic">改议题</button>
+         </div>`
+      );
+      setup.remove();
+      $('#changeTopic')?.addEventListener('click', () => window.location.reload());
+    }
     box.innerHTML = `<div class="round-status" id="status"><div class="spinner"></div><span>正在请他们入席…</span></div>`;
+    const bar = $('#roundTopicBar') || box;
+    window.scrollTo({ top: bar.getBoundingClientRect().top + window.scrollY - 84, behavior: 'auto' });
     const turns = new Map();
     let current = null;
 
