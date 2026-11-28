@@ -370,6 +370,8 @@ p { margin: 0; }
 }
 
 .section { padding: 96px 0; }
+/* 相邻区块只留一段间距：默认上下各 96px 叠成 192px 的死白 */
+.section + .section { padding-top: 0; }
 .section-head {
   display: flex;
   align-items: flex-end;
@@ -386,6 +388,28 @@ p { margin: 0; }
   grid-template-columns: repeat(3, 1fr);
   gap: 26px;
 }
+/* 首页三张故人卡 + 唤醒入口，第 4 张原本孤零零占一列，右侧空两列。
+   改成整行宽的一条入口，填空位也把「还能唤醒别人」讲清楚 */
+#homeGrid .awaken-card {
+  grid-column: 1 / -1;
+  min-height: 0;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 24px 32px;
+  text-align: left;
+}
+#homeGrid .awaken-card .plus { font-size: 26px; }
+#homeGrid .awaken-card p { max-width: none; }
+#homeGrid .awaken-card::after {
+  content: '→';
+  margin-left: auto;
+  font-size: 15px;
+  color: var(--muted);
+  transition: transform 0.3s, color 0.3s;
+}
+#homeGrid .awaken-card:hover::after { transform: translateX(4px); color: var(--cinnabar); }
 .persona-card {
   position: relative;
   display: flex;
