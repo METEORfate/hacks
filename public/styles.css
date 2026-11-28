@@ -1294,3 +1294,239 @@ body.is-chat .footer { display: none; }
 .side-portrait img { object-position: center 8%; }
 .pc-initial { font-size: 68px; color: rgba(28, 25, 23, 0.16); font-family: var(--serif); }
 .result-portrait .pc-initial { font-size: 96px; color: rgba(28, 25, 23, 0.14); }
+
+/* ================= 唤醒仪式模板改版 ================= */
+.awaken-view {
+  padding: 44px 0 90px;
+  padding-inline: 40px;
+}
+.awaken-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(280px, 0.88fr);
+  gap: clamp(36px, 6vw, 72px);
+  align-items: center;
+  min-height: 62vh;
+}
+.awaken-invite { max-width: 640px; }
+.awaken-invite h1 {
+  font-size: clamp(40px, 5.6vw, 68px);
+  line-height: 1.14;
+  margin: 20px 0 18px;
+}
+.awaken-lede {
+  max-width: 44ch;
+  font-size: 15.5px;
+  line-height: 2;
+  color: var(--ink-2);
+}
+.awaken-invite .name-form { max-width: 100%; margin: 36px 0 0; }
+.awaken-invite .mode-row { justify-content: flex-start; }
+.awaken-invite .suggest-names { justify-content: flex-start; }
+.awaken-aside {
+  position: relative;
+  min-height: 420px;
+  padding: 34px 0 34px 44px;
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+}
+.awaken-watermark {
+  position: absolute;
+  right: -16px;
+  top: -50px;
+  font-family: var(--serif);
+  font-size: clamp(180px, 22vw, 300px);
+  line-height: 1;
+  color: rgba(28, 25, 23, 0.045);
+  pointer-events: none;
+  user-select: none;
+}
+.awaken-aside-label {
+  margin-bottom: 22px;
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  color: var(--muted);
+}
+.stage-preview {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.stage-preview li {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  font-family: var(--serif);
+  font-size: 15.5px;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+}
+.stage-preview li span {
+  font-family: var(--sans);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: var(--cinnabar);
+}
+.awaken-aside-note {
+  max-width: 24ch;
+  margin-top: 28px;
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: var(--muted);
+}
+
+.awaken-view.is-running .awaken-stage { display: none; }
+.awaken-view.is-running #ritualRoot { animation: pageIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ritual-live {
+  max-width: 1080px;
+  margin: 24px auto 0;
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 48px);
+  align-items: start;
+}
+.ritual-portal {
+  position: sticky;
+  top: 96px;
+  min-height: 430px;
+  padding: 32px 20px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(circle at 50% 42%, rgba(169, 139, 93, 0.16), transparent 58%),
+    rgba(255, 255, 255, 0.34);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.portal-halo {
+  position: absolute;
+  width: 280px;
+  height: 280px;
+  border: 1px solid rgba(168, 59, 46, 0.28);
+  border-radius: 50%;
+  animation: halo 5s ease-in-out infinite;
+}
+.portal-halo::after {
+  content: "";
+  position: absolute;
+  inset: 28px;
+  border: 1px solid rgba(28, 25, 23, 0.12);
+  border-radius: 50%;
+}
+@keyframes halo {
+  0%, 100% { transform: scale(0.96); opacity: 0.55; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+.portal-seal {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--cinnabar);
+  color: var(--paper);
+  font-family: var(--serif);
+  font-size: 52px;
+  box-shadow: inset 0 0 0 2px rgba(253, 248, 242, 0.32), 0 24px 50px -30px rgba(168, 59, 46, 0.9);
+  animation: sealIn 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes sealIn {
+  from { opacity: 0; transform: scale(0.7); }
+  to { opacity: 1; transform: none; }
+}
+.portal-name {
+  position: relative;
+  margin-top: 26px;
+  font-family: var(--serif);
+  font-size: 34px;
+  letter-spacing: 0.18em;
+}
+.portal-status {
+  position: relative;
+  margin-top: 10px;
+  font-size: 11.5px;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+.ritual-timer {
+  position: relative;
+  margin-top: 6px;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--cinnabar);
+  font-variant-numeric: tabular-nums;
+}
+
+.ritual-live .ritual-body { background: rgba(255, 255, 255, 0.34); }
+.ritual-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+}
+.ritual-live #resultRoot { grid-column: 1 / -1; }
+.result-reveal {
+  grid-template-columns: 260px minmax(0, 1fr);
+  align-items: start;
+}
+.result-visual { position: relative; }
+.result-reveal .result-portrait { aspect-ratio: 3 / 4; }
+.result-vertical {
+  position: absolute;
+  right: -14px;
+  bottom: 12px;
+  writing-mode: vertical-rl;
+  padding: 10px 7px;
+  border: 1px solid var(--line);
+  background: rgba(244, 240, 230, 0.9);
+  font-family: var(--serif);
+  font-size: 24px;
+  letter-spacing: 0.18em;
+  color: var(--ink);
+}
+.result-reveal .eyebrow { margin-bottom: 8px; }
+.result-reveal .result-info h3 { font-size: 36px; }
+
+@media (max-width: 1080px) {
+  .awaken-stage { grid-template-columns: 1fr; gap: 34px; min-height: 0; }
+  .awaken-aside {
+    min-height: 0;
+    padding: 28px 0 0;
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+  .awaken-watermark { right: 0; top: -20px; font-size: 180px; }
+  .awaken-aside-note { max-width: 40ch; }
+}
+
+@media (max-width: 900px) {
+  .ritual-live { grid-template-columns: 1fr; }
+  .ritual-portal { position: static; min-height: 280px; }
+  .result-reveal { grid-template-columns: 1fr; }
+  .result-visual { max-width: 280px; }
+}
+
+@media (max-width: 720px) {
+  .awaken-view { padding: 24px 0 64px; padding-inline: 22px; }
+  .awaken-invite h1 { font-size: 38px; }
+  .awaken-invite .name-form { margin-top: 28px; }
+  .stage-preview { gap: 12px; }
+  .portal-seal { width: 92px; height: 92px; font-size: 42px; }
+  .portal-halo { width: 230px; height: 230px; }
+  .portal-name { font-size: 28px; }
+  .ritual-live .ritual-body { padding: 24px 20px; }
+  .result-reveal .result-info h3 { font-size: 30px; }
+}

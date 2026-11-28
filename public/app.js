@@ -279,30 +279,45 @@ const SUGGEST = ['杜甫', '庄子', '辛弃疾', '陶渊明', '李清照', '曹
 
 function renderAwaken(_hash, signal) {
   app.innerHTML = `
-  <section class="wrap awaken-view">
-    <div class="awaken-head">
-      <div class="eyebrow">Awakening</div>
-      <h1>你想见谁？</h1>
-      <p>输入历史人物的姓名，生成一份包含价值观、思维方式和参考资料的人物档案。</p>
-    </div>
+  <section class="wrap awaken-view" id="awakenView">
+    <div class="awaken-stage">
+      <div class="awaken-invite">
+        <div class="eyebrow">Awakening · 唤醒仪式</div>
+        <h1>你想见谁？</h1>
+        <p class="awaken-lede">输入一个名字。我们从他留下的文字与行迹里，重建一套会判断、会犹豫、也会拒绝的思想档案。</p>
 
-    <form class="name-form" id="nameForm">
-      <input id="nameInput" aria-label="历史人物姓名" placeholder="输入人物姓名，如 杜甫" maxlength="40" autocomplete="off" required />
-      <button class="btn btn-cinnabar" type="submit" id="wakeBtn">唤醒 →</button>
-    </form>
+        <form class="name-form" id="nameForm">
+          <input id="nameInput" aria-label="历史人物姓名" placeholder="输入人物姓名，如 杜甫" maxlength="40" autocomplete="off" required />
+          <button class="btn btn-cinnabar" type="submit" id="wakeBtn">唤醒 →</button>
+        </form>
 
-    <div class="mode-row">
-      <span>蒸馏方式</span>
-      <div class="mode-switch" id="modeSwitch">
-        <button class="on" data-quick="1" aria-pressed="true">快速蒸馏</button>
-        <button data-quick="0" aria-pressed="false">研究模式</button>
+        <div class="mode-row">
+          <span>蒸馏方式</span>
+          <div class="mode-switch" id="modeSwitch">
+            <button class="on" data-quick="1" aria-pressed="true">快速蒸馏</button>
+            <button data-quick="0" aria-pressed="false">研究模式</button>
+          </div>
+          <span id="modeHint">用模型知识生成档案与参考候选</span>
+        </div>
+
+        <div class="suggest-names">
+          <span>试试：</span>
+          ${SUGGEST.map((n) => `<button data-name="${n}">${n}</button>`).join('')}
+        </div>
       </div>
-      <span id="modeHint">用模型知识生成档案与参考候选</span>
-    </div>
 
-    <div class="suggest-names">
-      <span>试试：</span>
-      ${SUGGEST.map((n) => `<button data-name="${n}">${n}</button>`).join('')}
+      <aside class="awaken-aside">
+        <div class="awaken-watermark" aria-hidden="true">唤</div>
+        <div class="awaken-aside-label">五步 · 从名字到思想</div>
+        <ol class="stage-preview">
+          <li><span>01</span>辨识身份</li>
+          <li><span>02</span>查阅公开资料</li>
+          <li><span>03</span>蒸馏认知体系</li>
+          <li><span>04</span>检查档案完整性</li>
+          <li><span>05</span>写入故人阁</li>
+        </ol>
+        <p class="awaken-aside-note">五步之后，他会带着价值观、心智模型与认知边界，坐进故人阁。</p>
+      </aside>
     </div>
 
     <div id="ritualRoot"></div>
@@ -350,8 +365,16 @@ async function startDistill(name, quick, signal) {
   if (wakeBtn.disabled) return;
   const root = $('#ritualRoot');
   root.innerHTML = `
-  <div class="ritual">
+  <div class="ritual ritual-live">
+    <div class="ritual-portal">
+      <div class="portal-halo" aria-hidden="true"></div>
+      <div class="portal-seal" aria-hidden="true">${esc(name.slice(0, 1))}</div>
+      <div class="portal-name">${esc(name)}</div>
+      <div class="portal-status" id="portalStatus">正在唤醒</div>
+      <div class="ritual-timer" id="ritualTimer">0.0 秒</div>
+    </div>
     <div class="ritual-body">
+      <div class="ritual-head"><span>五步唤醒</span><span>${esc(name)}</span></div>
       <div class="stage-list">${STAGES.map(
         (s) => `<div class="stage" data-stage="${s.key}">
           <div class="dot"></div>
@@ -366,9 +389,20 @@ async function startDistill(name, quick, signal) {
     </div>
     <div id="resultRoot"></div>
   </div>`;
+  document.querySelector('#awakenView')?.classList.add('is-running');
   wakeBtn.disabled = true;
   wakeBtn.textContent = '唤醒中…';
+  const nameInput = $('#nameInput');
+  const modeButtons = document.querySelectorAll('#modeSwitch button');
+  if (nameInput) nameInput.disabled = true;
+  modeButtons.forEach((b) => (b.disabled = true));
   root.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+  const startedAt = performance.now();
+  const timer = setInterval(() => {
+    const el = $('#ritualTimer');
+    if (el) el.textContent = `${((performance.now() - startedAt) / 1000).toFixed(1)} 秒`;
+  }, 100);
 
   const noteEl = $('#noteStream');
   let noteOpen = false;
@@ -381,6 +415,8 @@ async function startDistill(name, quick, signal) {
         if (ev.status === 'start') {
           el.classList.add('active');
           el.querySelector('.s-status').textContent = '进行中';
+          const portal = $('#portalStatus');
+          if (portal) portal.textContent = `正在${ev.label || '唤醒'}…`;
         } else {
           el.classList.remove('active');
           el.classList.add('done');
@@ -389,6 +425,10 @@ async function startDistill(name, quick, signal) {
           if (ev.note) el.querySelector('.s-detail').textContent += `　（${ev.note}）`;
           if (ev.warnings?.length) {
             el.querySelector('.s-detail').textContent += `　⚠ ${ev.warnings.join('；')}`;
+          }
+          if (ev.key === 'save') {
+            const portal = $('#portalStatus');
+            if (portal) portal.textContent = '已苏醒';
           }
         }
       } else if (ev.type === 'note') {
@@ -405,8 +445,11 @@ async function startDistill(name, quick, signal) {
   } catch (e) {
     if (!signal.aborted) showError(e.message);
   } finally {
+    clearInterval(timer);
     wakeBtn.disabled = false;
     wakeBtn.textContent = '唤醒 →';
+    if (nameInput) nameInput.disabled = false;
+    modeButtons.forEach((b) => (b.disabled = false));
   }
 
   function showError(msg) {
@@ -428,10 +471,16 @@ async function startDistill(name, quick, signal) {
   function showResult(persona, elapsed, existing) {
     const p = persona;
     if (existing) root.querySelector('.ritual-body').hidden = true;
+    const portal = $('#portalStatus');
+    if (portal) portal.textContent = existing ? '已在故人阁' : '已苏醒';
     $('#resultRoot').innerHTML = `
-      <div class="result-card">
-        ${portrait(p, 'result-portrait', 'pc-initial')}
+      <div class="result-card result-reveal">
+        <div class="result-visual">
+          ${portrait(p, 'result-portrait', 'pc-initial')}
+          <div class="result-vertical">${esc(p.name)}</div>
+        </div>
         <div class="result-info">
+          <div class="eyebrow">${existing ? '已在此等候' : '已苏醒'}</div>
           <h3>${esc(p.name)}</h3>
           <div class="meta">${esc(p.dynasty || '')} ${esc(p.years || '')} · ${esc(p.courtesy || '')}</div>
           <div class="r-title">${esc(p.title || '')}</div>
@@ -439,6 +488,7 @@ async function startDistill(name, quick, signal) {
           <div class="pc-tags" style="margin-top:14px">${(p.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
           <div class="result-actions">
             <a class="btn btn-ink" href="#/chat/${esc(p.id)}">与他对话 →</a>
+            <button class="btn" id="againAwaken" type="button">再唤醒一位</button>
             <a class="btn" href="#/hall">返回故人阁</a>
             <span class="hall-count">${existing ? '已在故人阁' : `已保存 · 耗时 ${elapsed} 秒`}</span>
           </div>
@@ -450,6 +500,17 @@ async function startDistill(name, quick, signal) {
       </div>`;
     toast(existing ? `${p.name}已在故人阁` : `${p.name}已入驻故人阁`);
     state.personas = [];
+    $('#againAwaken')?.addEventListener('click', () => {
+      document.querySelector('#awakenView')?.classList.remove('is-running');
+      root.innerHTML = '';
+      const input = $('#nameInput');
+      if (input) {
+        input.value = '';
+        input.disabled = false;
+        input.focus();
+      }
+      document.querySelectorAll('#modeSwitch button').forEach((b) => (b.disabled = false));
+    });
     $('#resultRoot').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 }
