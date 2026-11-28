@@ -722,7 +722,9 @@ async function renderChat(hash, signal) {
       <span class="k">${esc(m.kind || '记忆')}</span><span>${esc(m.text)}</span>
       <span class="memory-actions"><button class="x" data-edit="${esc(m.id)}">编辑</button>
       <button class="x" data-memory="${esc(m.id)}" aria-label="删除记忆">×</button></span></div>`).join('') ||
-      '<div class="mem-empty">开启长期记忆后，可在这里管理保存的内容。</div>';
+      (document.getElementById('memToggle')?.checked
+        ? '<div class="mem-empty">还没有记忆。聊到与你有关的处境时，他会自己记下来。</div>'
+        : '<div class="mem-empty">长期记忆已关闭。开启「允许他记住我」后，聊过的事会留在这里。</div>');
     memoryBox.querySelectorAll('[data-edit]').forEach((button) => {
       button.addEventListener('click', async () => {
         if (busy) return toast('请等待当前回复完成', true);
