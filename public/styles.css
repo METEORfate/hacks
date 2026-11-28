@@ -1661,69 +1661,167 @@ body.is-chat .footer { display: none; }
 }
 .topic-presets button:hover { color: var(--cinnabar); padding-left: 4px; }
 
-.round-transcript {
-  position: relative;
-  max-width: 880px;
-  margin: 52px auto 0;
+/* ---------- 千年圆桌 · 席面 ---------- */
+/* 两列排布：故人再多，也不会把开席表单拉成一整屏 */
+.round-setup .pick-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 1180px) {
+  .round-setup .pick-list { grid-template-columns: 1fr; }
+}
+.table-lede { font-size: 11.5px; color: var(--muted); margin-top: 10px; line-height: 1.85; }
+
+.recent-rounds { margin-top: 30px; border-top: 1px solid var(--line-soft); padding-top: 18px; }
+.recent-item {
   display: flex;
-  flex-direction: column;
-  gap: 28px;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  background: rgba(251, 247, 238, 0.42);
+  color: inherit;
+  text-decoration: none;
+  transition: all 0.2s;
 }
-.round-transcript::before {
-  content: "";
-  position: absolute;
-  left: 17px;
-  top: 8px;
-  bottom: 8px;
-  width: 1px;
-  background: var(--line-soft);
-}
-.turn { position: relative; animation: rise 0.5s ease both; }
-.turn-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.turn-avatar {
-  width: 34px;
-  height: 34px;
+.recent-item + .recent-item { margin-top: 8px; }
+.recent-item:hover { border-color: var(--gold); background: rgba(251, 247, 238, 0.72); }
+.recent-item .arrow { color: var(--muted); font-size: 12px; }
+.ri-main { flex: 1; min-width: 0; }
+.ri-topic { font-family: var(--serif); font-size: 13.5px; line-height: 1.65; }
+.ri-meta { font-size: 10.5px; color: var(--muted); letter-spacing: 0.06em; margin-top: 5px; }
+.ri-preview {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 5px;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-side { gap: 20px; }
+.table-topic { font-family: var(--serif); font-size: 17px; line-height: 1.8; margin-top: 10px; color: var(--ink); }
+.seat-list { display: flex; flex-direction: column; gap: 8px; }
+.seat {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  background: rgba(251, 247, 238, 0.42);
+  color: inherit;
+  transition: border-color 0.2s;
+}
+.seat:hover { border-color: var(--gold); }
+.seat-face {
+  width: 38px; height: 38px;
+  flex: none;
+  overflow: hidden;
+  position: relative;
   background: linear-gradient(150deg, #e7e0ce, #d8ceb8);
   display: grid;
   place-items: center;
   font-family: var(--serif);
-  font-size: 15px;
-  color: rgba(23, 20, 15, 0.34);
-  flex: none;
-  border: 1px solid var(--line-soft);
-}
-.turn-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.turn-name { font-family: var(--serif); font-size: 15.5px; font-weight: 600; }
-.turn-round { font-size: 10px; letter-spacing: 0.16em; color: var(--muted); }
-.turn-body {
-  font-family: var(--serif);
   font-size: 16px;
-  line-height: 2.1;
-  color: var(--ink);
-  padding-left: 44px;
-  white-space: pre-wrap;
-  text-wrap: pretty;
+  color: rgba(28, 25, 23, 0.3);
 }
-.turn-body.typing::after {
+.seat-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 16%; }
+.seat-initial { font-family: var(--serif); font-size: 16px; color: rgba(28, 25, 23, 0.3); }
+.seat-name { font-family: var(--serif); font-size: 15px; }
+.seat-sub { font-size: 10.5px; color: var(--muted); letter-spacing: 0.06em; }
+.table-acts { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.table-tip { font-size: 12px; line-height: 1.9; color: var(--muted); }
+
+/* 交锋深度：2 / 3 / 4 句 */
+.depth-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.depth-label {
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+.depth-seg { display: inline-flex; border: 1px solid var(--line-soft); }
+.depth-btn {
+  min-width: 34px;
+  padding: 5px 9px;
+  border: 0;
+  border-left: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--serif);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s;
+}
+.depth-btn:first-child { border-left: 0; }
+.depth-btn:hover { background: rgba(255, 255, 255, 0.5); }
+.depth-btn.on { background: var(--ink); color: var(--paper); }
+.depth-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.depth-note { font-size: 11px; color: var(--muted); }
+.table-side .depth-seg { margin-bottom: 10px; }
+
+.rt-msg { display: flex; gap: 14px; align-items: flex-start; animation: rise 0.45s ease both; }
+.rt-face {
+  width: 34px; height: 34px;
+  flex: none;
+  overflow: hidden;
+  position: relative;
+  background: linear-gradient(150deg, #e7e0ce, #d8ceb8);
+  display: grid;
+  place-items: center;
+  font-family: var(--serif);
+  font-size: 14px;
+  color: rgba(28, 25, 23, 0.32);
+}
+.rt-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 16%; }
+.rt-initial { font-family: var(--serif); font-size: 14px; color: rgba(28, 25, 23, 0.3); }
+.rt-col { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 7px; }
+.rt-name {
+  font-family: var(--serif);
+  font-size: 12.5px;
+  color: var(--cinnabar);
+  letter-spacing: 0.08em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rt-to { font-family: var(--sans); font-size: 9.5px; letter-spacing: 0.12em; color: var(--muted); }
+.rt-bubble {
+  font-family: var(--serif);
+  font-size: 15.5px;
+  line-height: 2.02;
+  color: var(--ink);
+  white-space: pre-wrap;
+  letter-spacing: 0.015em;
+}
+.rt-bubble.typing::after {
   content: "";
   display: inline-block;
-  width: 7px;
-  height: 15px;
+  width: 7px; height: 16px;
   background: var(--cinnabar);
   margin-left: 3px;
   vertical-align: -2px;
   animation: blink 1s steps(2) infinite;
 }
-.turn-moderator .turn-body {
-  border-left: 2px solid var(--gold);
-  background: rgba(233, 225, 209, 0.5);
-  padding: 18px 22px;
-  font-size: 14.5px;
-  color: var(--ink-2);
-  margin-left: 44px;
+.rt-moderator .rt-face { background: var(--ink); color: var(--paper); }
+.rt-moderator .rt-name { color: var(--gold); }
+.rt-moderator .rt-bubble { border-left: 2px solid var(--gold); padding-left: 16px; font-size: 14.5px; color: var(--ink-2); }
+.rt-status { padding: 0; }
+.rt-acts .lbl-short, .chat-tools .lbl-short { display: none; }
+.chat-top .who { white-space: nowrap; }
+
+@media (max-width: 720px) {
+  .chat-tools .lbl-long { display: none; }
+  .chat-tools .lbl-short { display: inline; }
+  .chat-top .who small { display: none; }
+  .hide-narrow { display: none; }
+  .rt-face { width: 30px; height: 30px; }
+  .rt-msg { gap: 10px; }
+  .rt-bubble { font-size: 15px; }
 }
-.turn-moderator .turn-avatar { background: var(--ink); color: var(--paper-hi); border-color: var(--ink); }
 
 .round-status {
   display: flex;
@@ -1732,11 +1830,10 @@ body.is-chat .footer { display: none; }
   font-size: 12.5px;
   color: var(--muted);
   padding: 14px 0;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
 }
 .round-status .spinner {
-  width: 12px;
-  height: 12px;
+  width: 12px; height: 12px;
   border: 1.5px solid var(--line);
   border-top-color: var(--cinnabar);
   border-radius: 50%;
@@ -1744,7 +1841,6 @@ body.is-chat .footer { display: none; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.round-actions { display: flex; gap: 20px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
 
 /* ---------- 提示 ---------- */
 .toast-stack {
@@ -1770,6 +1866,67 @@ body.is-chat .footer { display: none; }
 }
 .toast.err { border-left-color: var(--cinnabar); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+/* ---------- 唤醒浮标：切到别的页面也能看见蒸馏进度 ---------- */
+.distill-dock {
+  position: fixed;
+  left: 26px;
+  bottom: 26px;
+  z-index: 88;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(390px, calc(100vw - 52px));
+  padding: 12px 18px;
+  background: var(--ink);
+  color: #f6f1e5;
+  text-decoration: none;
+  font-size: 12.5px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  box-shadow: var(--shadow-md);
+  border-left: 2px solid var(--gold);
+  animation: toastIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.distill-dock[hidden] { display: none; }
+.distill-dock b { font-family: var(--serif); font-weight: 500; letter-spacing: 0.08em; }
+.distill-dock .dd-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.distill-dock .dd-dot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--gold);
+  flex: none;
+}
+.distill-dock.is-running .dd-dot {
+  background: var(--cinnabar);
+  animation: dockPulse 1.6s ease-in-out infinite;
+}
+.distill-dock.is-error { border-left-color: var(--cinnabar); }
+.distill-dock.is-error .dd-dot { background: var(--cinnabar); }
+.distill-dock .dd-go {
+  padding-left: 12px;
+  border-left: 1px solid rgba(246, 241, 229, 0.18);
+  color: rgba(246, 241, 229, 0.58);
+  font-size: 11.5px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+.distill-dock:hover .dd-go { color: #f6f1e5; }
+@keyframes dockPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(164, 54, 42, 0.3); }
+  50% { box-shadow: 0 0 0 9px rgba(164, 54, 42, 0); }
+}
+/* 对话页左侧是记忆栏，浮标压缩一点，别压住按钮 */
+body.is-chat .distill-dock { padding: 9px 13px; font-size: 11.5px; bottom: 20px; left: 20px; }
+body.is-chat .distill-dock .dd-text { max-width: 150px; }
+@media (max-width: 720px) {
+  .distill-dock { left: 12px; right: 12px; bottom: 12px; max-width: none; justify-content: space-between; }
+  .toast-stack { bottom: 82px; }
+}
 
 .error-box {
   border: 1px solid rgba(164, 54, 42, 0.32);
@@ -2319,36 +2476,6 @@ body.is-chat .footer { display: none; }
 
 /* 无画像时不再挂竖排人名签：与占位里的大字重复，还压在框上 */
 .result-visual:has(.no-img) .result-vertical { display: none; }
-
-/* 无画像时不再挂竖排人名签：与占位里的大字重复，还压在框上 */
-.result-visual:has(.no-img) .result-vertical { display: none; }
-
-/* 唤醒入口不该做「第 4 张卡」：独占一行、右侧空两列，观感像没填满 */
-.persona-grid > .awaken-card {
-  grid-column: 1 / -1;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 16px;
-  min-height: 0;
-  padding: 18px 24px;
-  text-align: left;
-}
-.persona-grid > .awaken-card .plus { width: 34px; height: 34px; flex: none; font-size: 18px; }
-.persona-grid > .awaken-card h4 { font-size: 15px; margin: 0; }
-.persona-grid > .awaken-card p { max-width: none; margin: 0; }
-.persona-grid > .awaken-card::after {
-  content: "→";
-  margin-left: auto;
-  color: var(--muted);
-  transition: color 0.25s ease, transform 0.25s ease;
-}
-.persona-grid > .awaken-card:hover::after { color: var(--cinnabar); transform: translateX(4px); }
-
-@media (max-width: 640px) {
-  .persona-grid > .awaken-card { flex-wrap: wrap; padding: 16px 18px; }
-  .persona-grid > .awaken-card p { flex: 1 1 100%; order: 3; }
-}
 
 /* 唤醒入口不该做「第 4 张卡」：独占一行、右侧空两列，观感像没填满 */
 .persona-grid > .awaken-card {

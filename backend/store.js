@@ -12,7 +12,9 @@ export const DATA_DIR = process.env.ECHOES_DATA_DIR
   : path.join(ROOT, 'backend', 'data');
 export const GEN_DIR = path.join(DATA_DIR, 'personas');
 
-for (const dir of [DATA_DIR, GEN_DIR, path.join(DATA_DIR, 'chats'), path.join(DATA_DIR, 'memory')]) {
+export const ROUND_DIR = path.join(DATA_DIR, 'roundtables');
+
+for (const dir of [DATA_DIR, GEN_DIR, path.join(DATA_DIR, 'chats'), path.join(DATA_DIR, 'memory'), ROUND_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
@@ -179,4 +181,70 @@ export function updateMemory(personaId, memoryId, text) {
   entry.text = text;
   writeJSON(path.join(DATA_DIR, 'memory', `${personaId}.json`), list);
   return list;
+}
+
+/* ---------------- 千年圆桌：持续的一席 ---------------- */
+
+const SAFE_ID = /^[\w-]{1,64}$/;
+const roundFile = (scope, id) => path.join(ROUND_DIR, `${scope}__${id}.json`);
+
+/**
+ * 一张席面就是一份对话记录：谁在席上、议题是什么、说过哪些话。
+ * 存盘后刷新页面还能接着聊，和普通群聊一样。
+ */
+export function createRoundtable(scope, { personaIds, topic, depth }) {
+  const at = new Date().toISOString();
+  const session = {
+    id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    topic,
+    personaIds: [...personaIds],
+    depth: Number.isFinite(Number(depth)) ? Number(depth) : 3,
+    messages: [],
+    createdAt: at,
+    updatedAt: at,
+  };
+  writeJSON(roundFile(scope, session.id), session);
+  return session;
+}
+
+export function getRoundtable(scope, id) {
+  if (!SAFE_ID.test(String(id || ''))) return null;
+  return readJSON(roundFile(scope, id), null);
+}
+
+export function saveRoundtable(scope, session) {
+  writeJSON(roundFile(scope, session.id), session);
+  return session;
+}
+
+export function deleteRoundtable(scope, id) {
+  if (!SAFE_ID.test(String(id || ''))) return false;
+  const file = roundFile(scope, id);
+  if (!fs.existsSync(file)) return false;
+  fs.rmSync(file, { force: true });
+  return true;
+}
+
+/** 侧栏用的席面摘要：不带全文，只留最后一句做个预览 */
+export function listRoundtables(scope) {
+  const prefix = `${scope}__`;
+  return fs
+    .readdirSync(ROUND_DIR)
+    .filter((name) => name.startsWith(prefix) && name.endsWith('.json'))
+    .map((name) => readJSON(path.join(ROUND_DIR, name), null))
+    .filter((session) => session && session.id && Array.isArray(session.messages))
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+    .slice(0, 20)
+    .map((session) => {
+      const last = [...session.messages].reverse().find((m) => m.text);
+      return {
+        id: session.id,
+        topic: session.topic,
+        personaIds: session.personaIds,
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+        turns: session.messages.filter((m) => m.role !== 'moderator').length,
+        preview: last ? `${last.role === 'user' ? '你' : last.name || '故人'}：${String(last.text).slice(0, 46)}` : '',
+      };
+    });
 }
