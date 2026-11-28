@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { readPack, renderStyleDoc, renderVoiceBook, writePack } from './persona-pack.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(__dirname, '..');
@@ -34,34 +35,47 @@ const writeJSON = (p, data) => {
   }
 };
 
-/** 读取预置人物（personas/<id>/meta.json + SKILL.md） */
+/** 读取预置人物（personas/<id>/ 完整档案包） */
 export function loadPresetPersonas() {
   if (!fs.existsSync(PERSONA_DIR)) return [];
   return fs
     .readdirSync(PERSONA_DIR, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => {
-      const dir = path.join(PERSONA_DIR, d.name);
-      const meta = readJSON(path.join(dir, 'meta.json'));
-      if (!meta) return null;
-      const skillPath = path.join(dir, 'SKILL.md');
-      const skill = fs.existsSync(skillPath) ? fs.readFileSync(skillPath, 'utf8') : '';
-      const refs = readJSON(path.join(dir, 'references.json'), []);
-      // voice.json 是手写的口吻档案（含语气示范与反例），比 SKILL.md 里的形容词更能约束模型
-      const style = readJSON(path.join(dir, 'voice.json')) || meta.style;
-      return { ...meta, id: meta.id || d.name, skill, style, references: refs, source: 'preset' };
+      const pack = readPack(path.join(PERSONA_DIR, d.name));
+      if (!pack) return null;
+      return { ...pack, id: pack.id || d.name, source: 'preset' };
     })
     .filter(Boolean);
 }
 
-/** 已唤醒（生成）的人物 */
+/** 兼容早期只有一份扁平 JSON 的旧档案 */
+function normalizeLegacy(raw) {
+  const persona = { ...raw };
+  persona.style = persona.style || null;
+  persona.dialogues = Array.isArray(persona.dialogues) ? persona.dialogues : [];
+  persona.constraints = persona.constraints || {};
+  persona.styleDoc = persona.styleDoc || (persona.style ? renderStyleDoc({ ...persona, constraints: persona.constraints }) : '');
+  persona.voiceBook = persona.voiceBook || renderVoiceBook(persona);
+  persona.casebook = persona.casebook || '';
+  return persona;
+}
+
+/** 已唤醒（生成）的人物：新格式为目录包，旧格式为扁平 JSON */
 export function loadGeneratedPersonas() {
   return fs
-    .readdirSync(GEN_DIR)
-    .filter((f) => f.endsWith('.json'))
-    .map((f) => readJSON(path.join(GEN_DIR, f)))
-    .filter(Boolean)
-    .map((p) => ({ ...p, source: 'distilled' }));
+    .readdirSync(GEN_DIR, { withFileTypes: true })
+    .map((entry) => {
+      const full = path.join(GEN_DIR, entry.name);
+      if (entry.isDirectory()) {
+        const pack = readPack(full);
+        return pack ? { ...pack, source: 'distilled' } : null;
+      }
+      if (!entry.name.endsWith('.json')) return null;
+      const raw = readJSON(full);
+      return raw ? { ...normalizeLegacy(raw), source: 'distilled' } : null;
+    })
+    .filter(Boolean);
 }
 
 export function allPersonas() {
@@ -80,17 +94,30 @@ export function getPersona(id) {
 }
 
 export function savePersona(persona) {
-  writeJSON(path.join(GEN_DIR, `${persona.id}.json`), persona);
+  const dir = path.join(GEN_DIR, persona.id);
+  writePack(dir, persona);
+  // 清掉旧版同名扁平 JSON，避免两份档案并存
+  const legacy = path.join(GEN_DIR, `${persona.id}.json`);
+  if (fs.existsSync(legacy)) fs.rmSync(legacy, { force: true });
   return persona;
 }
 
 export function deletePersona(id) {
+  if (!/^[\w-]+$/.test(id)) return;
+  const dir = path.join(GEN_DIR, id);
+  if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) fs.rmSync(dir, { recursive: true, force: true });
   const p = path.join(GEN_DIR, `${id}.json`);
   if (fs.existsSync(p)) fs.unlinkSync(p);
   const c = path.join(DATA_DIR, 'chats', `${id}.json`);
   if (fs.existsSync(c)) fs.unlinkSync(c);
   const m = path.join(DATA_DIR, 'memory', `${id}.json`);
   if (fs.existsSync(m)) fs.unlinkSync(m);
+}
+
+/** 下发给前端的人物卡：去掉几份只给服务端用的大档案 */
+export function publicPersona(persona) {
+  const { dialogues, constraints, casebook, voiceBook, styleDoc, style, ...card } = persona;
+  return card;
 }
 
 /* ---------------- 对话记录 ---------------- */

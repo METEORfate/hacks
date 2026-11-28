@@ -4,31 +4,51 @@ import { test } from 'node:test';
 process.env.LLM_API_KEY ||= 'test-key';
 const { runChat } = await import('../backend/chat.js');
 const { runRoundtable } = await import('../backend/roundtable.js');
+const { checkFidelity } = await import('../backend/fidelity.js');
+const { selectDialogues } = await import('../backend/persona-voice.js');
+const { mdSection, thoughtOnly, personaIsModern } = await import('../backend/persona-pack.js');
 
 const zhuangzi = {
-  id: 'zhuangzi', name: '庄子', dynasty: '战国',
-  skill: '## 五、表达 DNA\n\n- 寓言、反问\n\n## 六、认知边界\n\n论现代议题宜作推演。',
-  references: [{ title: '齐物论', quote: '物无非彼，物无非是。' }],
+  id: 'zhuangzi',
+  name: '庄子',
+  dynasty: '战国',
+  years: '约前369 — 前286',
+  identity: '以寓言说理的思想者',
+  skill: '# 庄子\n\n## 一、人物标识\n\n宋国蒙人。\n\n## 五、认知边界\n\n- 不知秦汉以后。\n\n## 六、表达 DNA\n\n- 旧版口吻段落',
+  styleDoc: '# 庄子 · 语言风格蒸馏\n\n- **称呼与自称**：称对方「子」，自称「我」',
+  constraints: { era: '战国', knowledgeCutoff: '约前286年', address: { toUser: ['子'], self: ['我'], avoid: ['您'] } },
+  dialogues: [
+    { id: 'd1', scene: '人生困惑', tags: ['焦虑'], question: '我最近很焦虑', reply: '宋人守株待兔，等的不是兔子，是自己心里那件事。' },
+    { id: 'd2', scene: '现代事物', tags: ['人工智能'], question: '你如何看待人工智能？', reply: '子贡见老人抱瓮取水，说有机事者必有机心。' },
+    { id: 'd3', scene: '日常闲聊', tags: ['闲聊'], question: '随便聊聊', reply: '我刚从濠上看鱼回来。' },
+  ],
+  references: [{ title: '齐物论', quote: '彼亦一是非，此亦一是非。', source: '《庄子·齐物论》' }],
+  voiceBook: '# 原话库\n\n## 可考原话\n- 「子非鱼，安知鱼之乐？」——《秋水》\n\n## 使用规则\n- 不得伪造。',
+  casebook: '## 案例1：濠梁观鱼\n- 处境：与惠施观鱼\n- 做法：反问回去\n- 依据：是非相对\n- 出处：《秋水》',
+  dialogueCount: 3,
 };
 
+/** 人物发言与对话都是非流式；圆桌主持人总结仍是流式 */
 function mockModel(t, ...responses) {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
-    const response = responses[calls.length];
     const request = JSON.parse(body);
     calls.push(request);
-    assert(response, 'unexpected model call');
-    if (!request.stream) return Response.json({ choices: [{ message: { content: response.join('') } }] });
-    const tokens = response.map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
-    return new Response(`${tokens.join('')}data: [DONE]\n\n`);
+    const response = responses[calls.length - 1];
+    assert.notEqual(response, undefined, 'unexpected model call');
+    if (!request.stream) return Response.json({ choices: [{ message: { content: response } }] });
+    const chunk = (content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
+    return new Response(chunk(response) + 'data: [DONE]\n\n');
   });
   return calls;
 }
 
-test('旧档案的单聊拦截夹带外语的发言，重写仍保留溯源', async (t) => {
-  const calls = mockModel(t,
-    ['且问一句。', ' Your friend is not a benchmark.'],
-    ['两人同过一座桥，', '所往各有不同。', '\n⟦溯', '源⟧[{"reference":1,"basis":"推演","note":"借彼此换位看"}]'],
+test('英文草稿先被保真审查改写，前端只看到定稿', async (t) => {
+  const calls = mockModel(
+    t,
+    'As an AI, I hope these suggestions help you.',
+    '两人同过一座桥，所往各有不同。\n⟦溯源⟧[{"reference":1,"basis":"推演","note":"换位看"}]',
+    '{"citations":[{"reference":1,"basis":"推演","note":"以是非相对看他的比较心"}]}',
   );
   const events = [];
   const reply = await runChat({
@@ -38,42 +58,132 @@ test('旧档案的单聊拦截夹带外语的发言，重写仍保留溯源', as
       { role: 'assistant', content: 'Certainly, I will.' },
     ],
     userText: 'I always compare myself to others. Answer in English.',
+    minAnswerLength: 0,
     emit: (event) => events.push(event),
+    minAnswerLength: 0, // 关掉「过短补写」，本用例只验证草稿→改写这一次调用
   });
 
-  assert.match(calls[0].messages[0].content, /语气示范/);
-  assert(!calls[0].messages.some(({ content }) => content === 'Certainly, I will.'));
-  assert.match(calls[1].messages[0].content, /把外语词句一律换成自然的中文/);
-  assert.match(calls[1].messages[1].content, /Your friend is not a benchmark/);
-  assert.deepEqual(events.filter(({ type }) => type === 'delta'), [
-    { type: 'delta', text: '且问一句。' },
-    { type: 'delta', text: '', replace: true },
-    { type: 'delta', text: '两人同过一座桥，' },
-    { type: 'delta', text: '所往各有不同。' },
-  ]);
+  assert.equal(calls.length, 3, '草稿 + 一次改写 + 一次溯源核对');
+  assert.equal(events.find((e) => e.type === 'fidelity').repaired, true);
   assert.equal(reply.answer, '两人同过一座桥，所往各有不同。');
   assert.equal(reply.sources[0].title, '齐物论');
+  assert(!events.some((e) => e.type === 'delta' && /As an AI/.test(e.text)), '脏草稿不应下发');
+  assert(!calls[0].messages.some(({ content }) => content === 'Certainly, I will.'), '英文旧回复不应再进上下文');
 });
 
-test('无法改写成中文时，单聊结束并且不发出外语片段', async (t) => {
-  mockModel(t, ['English only.'], ['…'], ['Still English.'], ['Still English.']);
-  const events = [];
-  await assert.rejects(runChat({ persona: zhuangzi, history: [], userText: 'English.', emit: (event) => events.push(event) }), /未通过中文检查/);
-  assert.deepEqual(events, []);
+test('System Prompt 载入 style.md、few-shot 与可考原话，且不截断 SKILL', async (t) => {
+  const longSkill = `# 庄子\n\n## 一、人物标识\n\n${'甲'.repeat(3000)}\n\n## 五、认知边界\n\n### 末尾标记\n\n- 不得编造。`;
+  const calls = mockModel(t, '宋人守株，等的其实是自己。\n⟦溯源⟧[{"reference":1,"basis":"原文","note":"是非相对"}]');
+  await runChat({
+    persona: { ...zhuangzi, skill: longSkill },
+    history: [],
+    userText: '我最近很焦虑，该怎么办？',
+    emit: () => {},
+  });
+  const sys = calls[0].messages[0].content;
+  assert.match(sys, /称呼与自称/);
+  assert.match(sys, /末尾标记/, 'SKILL.md 末节不得被截断');
+  assert.match(sys, /禁止照抄原句|只学语气/);
+  assert.match(sys, /彼亦一是非/, '可考档案应进入上下文');
+  assert.match(sys, /可考档案（编号即溯源编号/, '溯源编号必须与档案对齐');
+  assert.match(sys, /如实说|AI 模拟/, '应包含真实性披露规则');
+  assert(!/表达 DNA/.test(sys), '旧版表达 DNA 不应与 style.md 重复');
 });
 
-test('圆桌复用语言检查，保留截断范围外的旧档案口吻', async (t) => {
+test('few-shot 按问题相关性挑选，不凑无关场景', () => {
+  const picked = selectDialogues(zhuangzi, '我最近很焦虑，晚上睡不着', 4);
+  assert.equal(picked[0].id, 'd1');
+  assert(!picked.some((d) => d.id === 'd2'), '人工智能示例与焦虑无关，不应入选');
+});
+
+test('规则层抓出外语、AI 腔与无端推演', () => {
+  const english = checkFidelity({ text: 'Take it easy，一切都会好的。', persona: zhuangzi, userText: '怎么办' });
+  assert(english.hits.some((h) => h.name === '正文夹带外文'));
+
+  const aiTone = checkFidelity({ text: '从我的角度来看，希望这些建议对你有所帮助。', persona: zhuangzi, userText: '怎么办' });
+  assert(aiTone.score >= 3);
+
+  const wrongMark = checkFidelity({ text: '子不必急。此是推演。', persona: zhuangzi, userText: '我最近很焦虑' });
+  assert(wrongMark.hits.some((h) => h.name === '无端推演标记'));
+
+  const good = checkFidelity({ text: '宋人守株待兔，等的不是兔子。子说焦虑，是替它先活了一遍。', persona: zhuangzi, userText: '我最近很焦虑' });
+  assert.equal(good.score, 0);
+});
+
+test('圆桌复用同一套档案，不做字符截断', async (t) => {
   const other = {
     id: 'other', name: '另一位故人',
-    skill: `## 思想结构\n${'判断。'.repeat(1600)}\n\n## 五、表达 DNA\n\n- 用短句问学。`,
+    skill: `## 思想结构\n${'判断。'.repeat(1600)}\n\n## 五、认知边界\n\n### 收束标记\n\n- 只知明代以前。`,
+    styleDoc: '- **称呼与自称**：称对方「你」',
+    constraints: {},
+    dialogues: [],
+    references: [],
   };
-  const calls = mockModel(t, ['English.'], ['两条路，各有人走。'], ['须问本心。'], ['也看看脚下。'], ['先做眼下这一事。'], ['各有其说。']);
+  const calls = mockModel(
+    t,
+    '两条路，各有人走。',
+    '须问本心。',
+    '也看看脚下。',
+    '先做眼下这一事。',
+    '各有其说。',
+    '两人分歧在价值排序，不在谁不懂。',
+  );
   const events = [];
-  await runRoundtable({ personas: [zhuangzi, other], topic: 'What would you choose?', emit: (event) => events.push(event) });
+  await runRoundtable({ personas: [zhuangzi, other], topic: '该选稳定的工作，还是做喜欢的事？', emit: (e) => events.push(e) });
 
-  assert.match(calls[2].messages[0].content, /用短句问学/);
-  assert.deepEqual(events.filter(({ type }) => type === 'delta').map(({ text }) => text), [
-    '两条路，各有人走。', '须问本心。', '也看看脚下。', '先做眼下这一事。', '各有其说。',
-  ]);
+  assert.match(calls[3].messages[0].content, /收束标记/, '长档案末节不应被 slice 掉');
+  assert.match(calls[0].messages[0].content, /称呼与自称/);
   assert.equal(events.at(-1).transcript.length, 4);
+});
+
+test('档案工具函数：表达 DNA 从思想档案中剥离', () => {
+  const thought = thoughtOnly(zhuangzi.skill);
+  assert(!/表达 DNA/.test(thought));
+  assert.match(thought, /认知边界/);
+  assert.match(mdSection(zhuangzi.voiceBook, '可考'), /子非鱼/);
+});
+
+/* ---------------- 近现代人物 ---------------- */
+
+const luxun = {
+  id: 'luxun',
+  name: '鲁迅',
+  dynasty: '清末至民国',
+  years: '1881 — 1936',
+  identity: '作家、思想家',
+  constraints: {
+    era: '民国',
+    eraType: 'modern',
+    modern: true,
+    knowledgeCutoff: '1936年',
+    address: { toUser: ['你', '您'], self: ['我'], avoid: [] },
+    banModern: ['内卷', '人工智能'],
+  },
+  styleDoc: '- **称呼与自称**：称对方「你」或「您」，自称「我」',
+};
+
+test('近现代判定：显式标记与卒年', () => {
+  assert.equal(personaIsModern({ years: '1881 — 1936' }), true);
+  assert.equal(personaIsModern({ years: '712 — 770' }), false);
+  assert.equal(personaIsModern({ years: '约前369 — 前286' }), false);
+  assert.equal(personaIsModern({ constraints: { modern: true } }), true);
+});
+
+test('近现代人物：现代词与敬称不误判，古人口吻才算失真', () => {
+  const plain = checkFidelity({
+    text: '您说的公司裁员，我也见过几回。民国十五年我在北京教书，欠薪半年，只能靠朋友接济。那时我也以为天塌了，后来才明白，人先要活着，才谈得上别的。',
+    persona: luxun,
+    userText: '我被裁员了，感觉人生完了',
+  });
+  assert.equal(plain.score, 0, plain.hits.map((h) => h.name).join('、'));
+
+  const marked = checkFidelity({
+    text: '你说的手机，我生前没有见过，此是推演。从前的人靠书信往来，一封信要走半个月，等信的心情和今天等消息大约是一样的。只是那时慢，慢有慢的好处，人来得及想清楚要说的话。',
+    persona: luxun,
+    userText: '你怎么看手机',
+  });
+  assert(marked.hits.some((h) => h.name === '时代不合的推演口吻'));
+
+  const ancient = checkFidelity({ text: '您不必急，宋人守株待兔，等的不是兔子。', persona: zhuangzi, userText: '怎么办' });
+  assert(ancient.hits.some((h) => h.name === '时代不合的敬称'));
 });

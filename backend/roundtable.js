@@ -1,35 +1,26 @@
-import { stream } from './llm.js';
-import { streamPersonaReply, voiceInstructions } from './persona-voice.js';
+import { stream, config } from './llm.js';
+import { buildSystem, emitChunks, speakAsPersona } from './persona-voice.js';
 
-const SYS = (p, all) => `你正在参加「千年圆桌」，与${all.filter((x) => x.id !== p.id).map((x) => x.name).join('、') || '其他学者'}共同讨论一个现代议题。
+function systemFor(persona, all, topic) {
+  const others = all.filter((x) => x.id !== persona.id).map((x) => x.name).join('、');
+  return buildSystem({ persona, userText: topic, mode: 'roundtable' })
+    + `\n\n【本场】你正与${others || '其他学者'}同席，讨论一个现代议题。立场要鲜明，与在场的人形成真实差异：别人说过的，你要么反对，要么推进到他没到的地方。第一轮 120–180 字，第二轮 80–130 字。`;
+}
 
-你以「${p.name}」的身分发言，必须严格依据下面这份思想档案，而不是泛泛而谈。
-
-【规则】
-1. 直接开口说话，不要自我介绍，不要说"作为${p.name}"。
-2. 立场必须鲜明，且必须与在场其他人形成真实差异：若他人已说过类似的话，你要么明确反对，要么推进到他们没到的地方。
-3. 引用原文必须准确；现代事物用你的思想结构推演时，点明这是推演。
-4. 不要用编号清单。像在席间说话，一两段即可。
-5. 篇幅：第一轮 120–180 字，第二轮 80–130 字。压缩的是内容，不是口吻——称呼、句式、收尾仍按口吻档案来。
-
-${voiceInstructions(p)}
-
-【思想档案（只作判断依据，不要复述、不要引用其标题）】
-${p.skill.slice(0, 4500)}`;
-
-function speak(persona, all, prompt, maxTokens, emit, signal) {
-  return streamPersonaReply({
+async function speak(persona, all, topic, prompt, maxTokens, emit, signal) {
+  const result = await speakAsPersona({
+    persona,
     messages: [
-      { role: 'system', content: SYS(persona, all) },
+      { role: 'system', content: systemFor(persona, all, topic) },
       { role: 'user', content: prompt },
     ],
-    temperature: 0.7,
+    userText: prompt,
+    temperature: 0.78,
     maxTokens,
     signal,
-    name: persona.name,
-    onText: (text) => emit({ type: 'delta', id: persona.id, text }),
-    onRetry: () => emit({ type: 'delta', id: persona.id, text: '', replace: true }),
   });
+  await emitChunks(result.body, (text) => emit({ type: 'delta', id: persona.id, text }));
+  return result.body.trim();
 }
 
 export async function runRoundtable({ personas, topic, emit, signal }) {
@@ -44,10 +35,10 @@ export async function runRoundtable({ personas, topic, emit, signal }) {
   for (const p of personas) {
     emit({ type: 'speaker', id: p.id, name: p.name, round: 1 });
     const prior = transcript.length
-      ? `\n\n目前已发言的内容：\n${transcript.map((t) => `${t.name}：${t.text}`).join('\n')}\n\n请在第一轮中表明你的立场；若前面有人已说过，可以直接针对他。`
+      ? `\n\n目前已发言的内容：\n${transcript.map((t) => `${t.name}：${t.text}`).join('\n')}\n\n请表明你的立场；若前面有人已说过，可以直接针对他。`
       : '\n\n你是第一位发言者，请直接给出你的判断。';
-    const text = await speak(p, all, `议题：${topic}${prior}`, 520, emit, signal);
-    transcript.push({ id: p.id, name: p.name, text: text.trim() });
+    const text = await speak(p, all, topic, `议题：${topic}${prior}`, 520, emit, signal);
+    transcript.push({ id: p.id, name: p.name, text });
     emit({ type: 'turn_end', id: p.id, round: 1 });
   }
 
@@ -59,8 +50,8 @@ export async function runRoundtable({ personas, topic, emit, signal }) {
     const ask = `议题：${topic}\n\n以下是席间已说的话：\n${transcript
       .map((t) => `${t.name}：${t.text}`)
       .join('\n')}\n\n请回应其中至少一位：可以质疑其前提，也可以补充其未尽之处。要点名回应（如"${others[0].name}方才说……"），不要重复你自己已说过的内容。`;
-    const text = await speak(p, all, ask, 420, emit, signal);
-    transcript.push({ id: p.id, name: p.name, text: text.trim(), round: 2 });
+    const text = await speak(p, all, topic, ask, 420, emit, signal);
+    transcript.push({ id: p.id, name: p.name, text, round: 2 });
     emit({ type: 'turn_end', id: p.id, round: 2 });
   }
 
@@ -77,11 +68,12 @@ ${transcript.map((t) => `${t.name}：${t.text}`).join('\n\n')}
 语气克制、具体，不要"综上所述"这类套话。`;
 
   const summary = await stream({
-      messages: [{ role: 'system', content: summaryPrompt }],
-      temperature: 0.75,
-      maxTokens: 600,
-      signal,
-      onToken: (delta) => emit({ type: 'delta', id: 'moderator', text: delta }),
-    });
+    messages: [{ role: 'system', content: summaryPrompt }],
+    temperature: 0.75,
+    maxTokens: 600,
+    signal,
+    model: config.UTILITY_MODEL,
+    onToken: (delta) => emit({ type: 'delta', id: 'moderator', text: delta }),
+  });
   emit({ type: 'done', transcript, summary });
 }

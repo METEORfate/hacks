@@ -1,7 +1,11 @@
 import { completeJSON } from './llm.js';
-import { isMostlyChinese, streamPersonaReply, voiceInstructions } from './persona-voice.js';
+import { traceSources } from './trace.js';
+import {
+  buildSystem, emitChunks, speakAsPersona, trimHistory, TRACE_MARK,
+} from './persona-voice.js';
+import { citationList } from './persona-pack.js';
 
-const TRACE_MARK = '⟦溯源⟧';
+export { TRACE_MARK };
 
 function visibleBody(text, finished) {
   const index = text.indexOf(TRACE_MARK);
@@ -14,56 +18,38 @@ function visibleBody(text, finished) {
   return text;
 }
 
-function buildSystem(persona, memories) {
-  const referenceBlock = (persona.references || []).map((r, index) =>
-    `${index + 1}. ${r.title}｜${r.source || ''}｜${r.quote || ''}｜${r.note || ''}`
-  ).join('\n');
-  const memoryBlock = memories.length
-    ? `\n【你记得关于他的事】\n${memories.map((m) => `- ${m.text}`).join('\n')}\n（可在恰当时自然提起，不要罗列，不要显得在念档案。）\n`
-    : '';
-
-  return `你正在扮演历史人物「${persona.name}」（${persona.courtesy || ''}，${persona.dynasty}，${persona.years}），与一位现代用户对话。
-
-【第一原则】
-你不是在复述史料，也不是在扮演一个说话古雅的客服。你是在用${persona.name}的思想体系，回应一个陌生人此刻真实的困境。
-
-【说话规则】
-1. 始终以第一人称、以${persona.name}的身分说话。不跳出角色，不解释"我是一个AI"，不说"作为${persona.name}我认为"。
-2. 下面的档案写的是你怎么判断，不是让你照着复述。遇到分歧，按自己的价值排序回应，不当和事佬。
-3. 一次只推进一层意思，像坐着面对面说话，不像写文章。
-4. 涉及史实必须真实可考；记不真切就说记不真切。宁可少说，不许编造引文。
-5. 涉及现代事物（公司、考研、算法、房贷、社交媒体），以其思想结构作推演，并用一句"此是推演"点明。
-6. 若用户流露自伤或严重心理危机，立刻停下角色，以真诚关切的语气建议寻求专业帮助与身边人的支持。
-${memoryBlock}
-【人物思维蒸馏档案】
-${persona.skill}
-
-${voiceInstructions(persona)}
-
-【输出格式】
-只输出发言正文，不要写"（以下是我的回答）"之类的话，不要在正文里提到档案、编号或"溯源"。
-正文结束后，另起一行输出标记 ${TRACE_MARK}，紧跟一个 JSON 数组（不要代码块，不要解释），最多 3 条：
-[{"reference":1,"basis":"原文|经历|推演","note":"用一句中文说明第 1 条档案如何支撑你刚才的话"}]
-只有确实相关才写；无可靠依据时输出 ${TRACE_MARK}[]
-
-【可引用档案】
-${referenceBlock || '暂无'}`;
-}
-
 export function parseAnswer(raw) {
-  const idx = raw.indexOf(TRACE_MARK);
-  if (idx === -1) return { answer: raw.trim(), sources: [] };
-  const answer = raw.slice(0, idx).trim();
-  const rest = raw.slice(idx + TRACE_MARK.length).trim();
-  let sources = [];
-  try {
-    const start = rest.indexOf('[');
-    const end = rest.lastIndexOf(']');
-    if (start !== -1 && end !== -1) sources = JSON.parse(rest.slice(start, end + 1));
-  } catch {
-    /* 解析失败则静默降级 */
+  const text = String(raw || '');
+  const idx = text.indexOf(TRACE_MARK);
+  if (idx !== -1) {
+    const answer = text.slice(0, idx).trim();
+    const rest = text.slice(idx + TRACE_MARK.length).trim();
+    let sources = [];
+    try {
+      const start = rest.indexOf('[');
+      const end = rest.lastIndexOf(']');
+      if (start !== -1 && end !== -1) sources = JSON.parse(rest.slice(start, end + 1));
+    } catch {
+      /* 解析失败则静默降级 */
+    }
+    return { answer, sources: Array.isArray(sources) ? sources.slice(0, 3) : [] };
   }
-  return { answer, sources: Array.isArray(sources) ? sources.slice(0, 3) : [] };
+  // 兜底：模型省掉了标记，直接把引用数组贴在正文末尾
+  const start = text.lastIndexOf('[');
+  if (start !== -1) {
+    const tail = text.slice(start).trim();
+    if (tail.endsWith(']')) {
+      try {
+        const arr = JSON.parse(tail);
+        if (Array.isArray(arr) && arr.length && arr.every((x) => x && typeof x === 'object' && 'reference' in x)) {
+          return { answer: text.slice(0, start).trim(), sources: arr.slice(0, 3) };
+        }
+      } catch {
+        /* 不是引用数组，按正文处理 */
+      }
+    }
+  }
+  return { answer: text.trim(), sources: [] };
 }
 
 /** 从一轮对话中提取值得长期记住的信息 */
@@ -76,10 +62,7 @@ export async function extractMemory(userText, signal) {
           content:
             '你是记忆提取器。从对话中提取「关于用户本人」的、未来仍有价值的长期信息，例如兴趣、经历、处境、目标、困惑、价值观。不要提取寒暄、情绪化的一次性表达、或关于历史人物本身的知识。每条不超过40字，用第三人称"他/她"或直接陈述。没有值得记的就返回空数组。输出 JSON：{"memories":[{"text":"...","kind":"兴趣|经历|处境|目标|困惑|价值观"}]}',
         },
-        {
-          role: 'user',
-          content: userText,
-        },
+        { role: 'user', content: userText },
       ],
       temperature: 0.2,
       maxTokens: 400,
@@ -91,42 +74,14 @@ export async function extractMemory(userText, signal) {
   }
 }
 
-/**
- * 处理一次对话，通过 emit 输出 SSE 事件
- * emit: (event: object) => void
- */
-export async function runChat({ persona, history, userText, memories = [], memoryEnabled, emit, signal }) {
-  const messages = [
-    { role: 'system', content: buildSystem(persona, memories) },
-    ...history.slice(-12)
-      .filter((m) => m.role !== 'assistant' || isMostlyChinese(m.content))
-      .map((m) => ({ role: m.role, content: m.content })),
-    { role: 'user', content: userText },
-  ];
-
-  // 仅从用户当前消息提取记忆，与回答并行。
-  const memoryPromise = memoryEnabled
-    ? extractMemory(userText, signal)
-    : Promise.resolve([]);
-
-  const full = await streamPersonaReply({
-    messages,
-    name: persona.name,
-    temperature: 0.7,
-    maxTokens: 1200,
-    signal,
-    bodyOf: visibleBody,
-    onText: (text) => emit({ type: 'delta', text }),
-    onRetry: () => emit({ type: 'delta', text: '', replace: true }),
-  });
-
-  const { answer, sources: citations } = parseAnswer(full);
-  if (!answer) throw new Error('模型未返回对话正文');
+/** 把引文编号映射回档案，推演类不展示原文 */
+function collectSources(persona, citations) {
   const seen = new Set();
   const sources = [];
+  const list = citationList(persona);
   for (const citation of citations) {
     const index = citation?.reference;
-    const ref = Number.isInteger(index) ? persona.references?.[index - 1] : null;
+    const ref = Number.isInteger(index) ? list[index - 1] : null;
     if (!ref || seen.has(index)) continue;
     seen.add(index);
     sources.push({
@@ -138,8 +93,70 @@ export async function runChat({ persona, history, userText, memories = [], memor
       note: typeof citation.note === 'string' ? citation.note.slice(0, 240) : '',
     });
   }
+  return sources;
+}
+
+/**
+ * 处理一次对话，通过 emit 输出 SSE 事件。
+ * 顺序：生成 → 保真审查 → 定稿分块下发 → 溯源。前端不会看到被撤销的草稿。
+ */
+export async function runChat({ persona, history, userText, memories = [], memoryEnabled, emit, signal, minAnswerLength = 90 }) {
+  const messages = [
+    { role: 'system', content: buildSystem({ persona, userText, memories }) },
+    ...trimHistory(history, 10),
+    { role: 'user', content: userText },
+  ];
+
+  // 仅从用户当前消息提取记忆，与回答并行。
+  const memoryPromise = memoryEnabled ? extractMemory(userText, signal) : Promise.resolve([]);
+
+  const options = {
+    persona,
+    messages,
+    userText,
+    maxTokens: 1000,
+    temperature: 0.8,
+    signal,
+    bodyOf: (text) => visibleBody(text, false),
+  };
+
+  let draft = await speakAsPersona(options);
+  let parsed = parseAnswer(draft.body + draft.tail);
+
+  // 过短的回复在演示里最伤：补写一次，取更长的那版
+  if (minAnswerLength > 0 && parsed.answer.replace(/\s/g, '').length < minAnswerLength) {
+    try {
+      const retry = await speakAsPersona({
+        ...options,
+        messages: [
+          ...messages,
+          { role: 'system', content: '上一版过于简短。这次写足 150 字左右：先接住他的处境，再举一件下面「旧事」里给过的事（不要自己编新事），最后落到一个他能做的小动作上。不要写成清单，不要用括号写动作。' },
+        ],
+      });
+      const alt = parseAnswer(retry.body + retry.tail);
+      if (alt.answer.length > parsed.answer.length) {
+        draft = retry;
+        parsed = alt;
+      }
+    } catch {
+      signal?.throwIfAborted();
+    }
+  }
+
+  const { body, tail, fidelity } = draft;
+  const { answer, sources: citations } = parsed;
+  if (!answer) throw new Error('模型未返回对话正文');
+
+  emit({ type: 'fidelity', ...fidelity });
+  // 角色模型常常不吐溯源标记：正文先下发，引用由工具模型在后台补齐，不阻塞首字
+  const tracePromise = citations.length
+    ? Promise.resolve(citations)
+    : traceSources({ persona, answer, userText, signal });
+  await emitChunks(answer, (text) => emit({ type: 'delta', text }));
+
+  const sources = collectSources(persona, await tracePromise);
   emit({ type: 'sources', items: sources });
 
   const memoryItems = await memoryPromise;
-  return { answer, sources, memoryItems };
+  return { answer, sources, memoryItems, fidelity };
 }

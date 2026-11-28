@@ -866,6 +866,22 @@ body.is-chat .footer { display: none; }
 @keyframes blink { 50% { opacity: 0; } }
 
 .trace-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.fid-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.fid-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #6E8B6A;
+  box-shadow: 0 0 0 3px rgba(110, 139, 106, 0.12);
+}
 .trace-chip {
   display: inline-flex;
   align-items: center;
