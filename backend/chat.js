@@ -1,4 +1,4 @@
-import { completeJSON } from './llm.js';
+import { complete, completeJSON } from './llm.js';
 import { isMostlyChinese, streamPersonaReply, voiceInstructions } from './persona-voice.js';
 
 const TRACE_MARK = '⟦溯源⟧';
@@ -66,6 +66,71 @@ export function parseAnswer(raw) {
   return { answer, sources: Array.isArray(sources) ? sources.slice(0, 3) : [] };
 }
 
+/**
+ * 模型偶发不写溯源标记（长回答里尤其容易漏），导致「思想溯源」整块是空的。
+ * 这里不再让它重答一遍，而是拿已有正文做一次廉价的引用标注补回。
+ */
+async function backfillCitations({ persona, answer, signal }) {
+  const refs = persona.references || [];
+  if (!refs.length || !answer) return [];
+  const list = refs
+    .map((r, i) => `${i + 1}. ${r.title}${r.source ? `（${r.source}）` : ''}`)
+    .join('\n');
+  const raw = await complete({
+    messages: [
+      { role: 'system', content: '你只做引用标注，只输出一个 JSON 数组，不写任何解释。' },
+      {
+        role: 'user',
+        content: `以下是${persona.name}刚说的一段话：
+
+"""
+${answer.slice(0, 900)}
+"""
+
+可引用的档案：
+${list}
+
+挑出这段话确实依据的档案，最多 3 条。basis 只能是 原文 / 经历 / 推演 之一；note 用一句中文说明该档案如何支撑这段话。
+输出格式：[{"reference":1,"basis":"经历","note":"……"}]
+确实没有依据就输出 []`,
+      },
+    ],
+    temperature: 0.2,
+    maxTokens: 320,
+    signal,
+  });
+  const start = raw.indexOf('[');
+  const end = raw.lastIndexOf(']');
+  if (start === -1 || end === -1) return [];
+  try {
+    const arr = JSON.parse(raw.slice(start, end + 1));
+    return Array.isArray(arr) ? arr.slice(0, 3) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 把模型给的编号映射成可展示的溯源条目 */
+export function buildSources(persona, citations) {
+  const seen = new Set();
+  const sources = [];
+  for (const citation of citations || []) {
+    const index = citation?.reference;
+    const ref = Number.isInteger(index) ? persona.references?.[index - 1] : null;
+    if (!ref || seen.has(index)) continue;
+    seen.add(index);
+    sources.push({
+      title: ref.title,
+      source: ref.source,
+      url: ref.url,
+      quote: citation.basis === '推演' ? '' : ref.quote,
+      basis: citation.basis === '推演' ? '推演' : (ref.quote ? '原文' : '经历'),
+      note: typeof citation.note === 'string' ? citation.note.slice(0, 240) : '',
+    });
+  }
+  return sources;
+}
+
 /** 从一轮对话中提取值得长期记住的信息 */
 export async function extractMemory(userText, signal) {
   try {
@@ -120,24 +185,18 @@ export async function runChat({ persona, history, userText, memories = [], memor
     onRetry: () => emit({ type: 'delta', text: '', replace: true }),
   });
 
-  const { answer, sources: citations } = parseAnswer(full);
+  const parsed = parseAnswer(full);
+  const answer = parsed.answer;
   if (!answer) throw new Error('模型未返回对话正文');
-  const seen = new Set();
-  const sources = [];
-  for (const citation of citations) {
-    const index = citation?.reference;
-    const ref = Number.isInteger(index) ? persona.references?.[index - 1] : null;
-    if (!ref || seen.has(index)) continue;
-    seen.add(index);
-    sources.push({
-      title: ref.title,
-      source: ref.source,
-      url: ref.url,
-      quote: citation.basis === '推演' ? '' : ref.quote,
-      basis: citation.basis === '推演' ? '推演' : (ref.quote ? '原文' : '经历'),
-      note: typeof citation.note === 'string' ? citation.note.slice(0, 240) : '',
-    });
+  let citations = parsed.sources;
+  if (!citations.length) {
+    try {
+      citations = await backfillCitations({ persona, answer, signal });
+    } catch {
+      /* 补标注失败不影响正文，溯源块留空即可 */
+    }
   }
+  const sources = buildSources(persona, citations);
   emit({ type: 'sources', items: sources });
 
   const memoryItems = await memoryPromise;
