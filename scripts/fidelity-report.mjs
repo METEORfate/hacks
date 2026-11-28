@@ -112,7 +112,7 @@ lines.push('|---|---|---|---|');
 lines.push(`| 样本数 | ${B.rows.length} | ${A.rows.length} | — |`);
 if (added.length) lines.push(`| 另有人物（无改造前基线，未计入对比） | — | ${added.join('、')} | — |`);
 lines.push(`| 硬伤回答数（规则分 ≥ 3） | ${B.violations} | ${A.violations} | ${A.violations - B.violations >= 0 ? '+' : ''}${A.violations - B.violations} |`);
-lines.push(`| 正文夹杂外文（词次） | ${B.latin} | ${A.latin} | ${A.latin - B.latin >= 0 ? '+' : ''}${A.latin - B.latin} |`);
+lines.push(`| 正文出现的拉丁字母词（含近现代人物专名，如「阿Q」） | ${B.latin} | ${A.latin} | ${A.latin - B.latin >= 0 ? '+' : ''}${A.latin - B.latin} |`);
 lines.push(`| AI 助手腔 / 分点 / 热词（回答数） | ${B.aiTone} | ${A.aiTone} | ${A.aiTone - B.aiTone >= 0 ? '+' : ''}${A.aiTone - B.aiTone} |`);
 lines.push(`| 「此是推演」出现次数 | ${B.infer} | ${A.infer} | ${A.infer - B.infer >= 0 ? '+' : ''}${A.infer - B.infer} |`);
 lines.push(`| 平均字数 | ${B.avgLength} | ${A.avgLength} | ${A.avgLength - B.avgLength >= 0 ? '+' : ''}${A.avgLength - B.avgLength} |`);
