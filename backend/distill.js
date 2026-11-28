@@ -454,11 +454,14 @@ export async function runDistill({ name, quick, emit, signal }) {
   /* 6. Few-shot 对白 */
   stage('dialogues', '编写模拟对白', 'start');
   let dialogues = [];
-  for (let round = 0; round < 2; round++) {
+  // 快速模式每批少写几组，但至少跑两批，保证 10 组以上 few-shot 语料
+  const maxRounds = 2;
+  const target = 10;
+  for (let round = 0; round < maxRounds; round++) {
     try {
       const batch = await makeDialogues({
         persona: { ...personaBase, skill, styleDoc, constraints },
-        count: 8,
+        count: quick ? 6 : 8,
         rotation: SCENE_ROTATION[round],
         signal,
         modern,
@@ -468,7 +471,7 @@ export async function runDistill({ name, quick, emit, signal }) {
     } catch {
       signal?.throwIfAborted();
     }
-    if (dialogues.length >= 10) break;
+    if (dialogues.length >= target) break;
   }
   dialogues = dialogues.slice(0, 20).map((d, i) => ({ id: `d${i + 1}`, ...d }));
   if (dialogues.length < 6) {

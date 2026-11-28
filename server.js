@@ -12,6 +12,11 @@ import { runRoundtable } from './backend/roundtable.js';
 
 const app = express();
 app.disable('x-powered-by');
+
+// 长流程（蒸馏、圆桌）里任何漏网的异步异常都不该让整个站点静默退出
+process.on('unhandledRejection', (reason) => console.error('[unhandledRejection]', reason));
+process.on('uncaughtException', (error) => console.error('[uncaughtException]', error));
+
 app.use(express.json({ limit: '24kb' }));
 app.use((req, res, next) => {
   const cookie = (req.headers.cookie || '').match(/(?:^|;\s*)echoes_session=([a-f0-9-]{36})(?:;|$)/i)?.[1];

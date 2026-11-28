@@ -18,7 +18,7 @@ npm start
 ## 路演顺序
 
 1. 在故人阁打开苏轼，询问如何面对一次失败，查看回复下的思想依据。
-2. 用快速模式唤醒杜甫，查看实时进度和人物档案，再与杜甫对话。
+2. 用快速模式唤醒一个还没入库的人（如辛弃疾），查看实时进度与生成的档案，再与他对话。
 3. 在千年圆桌邀请李白和王阳明讨论「该选稳定的工作，还是做喜欢的事？」。
 4. 在对话中开启长期记忆，分享一个目标。随后可查看、修改或删除记忆。
 
@@ -26,7 +26,7 @@ npm start
 
 ## 实现与数据
 
-Express 同时提供页面和 API，使用 SSE 传送对话、唤醒阶段和圆桌发言。预置档案位于 `personas/`。新人物和记录写入 `backend/data/`，也可通过环境变量 `ECHOES_DATA_DIR` 指定其他位置。对话与长期记忆按浏览器 Cookie 和人物区分。长期记忆默认关闭，历史对话可单独清空。
+Express 同时提供页面和 API，使用 SSE 传送对话、唤醒阶段和圆桌发言。预置档案位于 `personas/`。新人物和记录写入 `backend/data/`，也可通过环境变量 `ECHOES_DATA_DIR` 指定其他位置。对话与长期记忆按浏览器 Cookie 和人物区分。长期记忆默认开启，可在输入框下方关闭，历史对话可单独清空。
 
 对话模型通过编号选择相关档案条目，后端从档案读取引文和出处。`public/` 存放原生 JavaScript 界面和 AI 生成的水墨插画。
 
@@ -64,6 +64,7 @@ personas/<id>/
 ```powershell
 npm test                    # 保真审查、few-shot、上下文完整性
 npm run eval:fidelity       # 六问 × 全部人物，写入 test/results/
+npm run materialize         # 把扁平人物档案幂等补齐为 Nuwa.skill 目录结构
 ```
 
 人物生成流程借鉴 [Nuwa.skill](https://github.com/alchaincyf/nuwa-skill) 对价值观、心智模型、决策启发式和表达风格的整理方法，由项目后端实现。上游由 Huashu（花叔）以 MIT License 发布。[上游许可](https://github.com/alchaincyf/nuwa-skill/blob/main/LICENSE)

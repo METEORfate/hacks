@@ -224,7 +224,9 @@ export function writePack(dir, persona) {
   writeIfChanged(path.join(dir, 'SKILL.md'), String(persona.skill || '').trim() + '\n');
   writeIfChanged(path.join(dir, 'style.md'), (persona.styleDoc || renderStyleDoc(persona)).trim() + '\n');
   if (persona.style) writeIfChanged(path.join(dir, 'voice.json'), JSON.stringify(persona.style, null, 2));
-  writeIfChanged(path.join(dir, 'dialogues.json'), JSON.stringify(arr(persona.dialogues), null, 2));
+  // fictional 标记：这些是 AI 依史料仿写的台词，不是人物原话
+  const dialogues = arr(persona.dialogues).map((d) => ({ ...d, fictional: true }));
+  writeIfChanged(path.join(dir, 'dialogues.json'), JSON.stringify(dialogues, null, 2));
   writeIfChanged(path.join(dir, 'constraints.json'), JSON.stringify(persona.constraints || {}, null, 2));
   writeIfChanged(path.join(dir, 'references', 'references.json'), JSON.stringify(arr(persona.references), null, 2));
   writeIfChanged(path.join(dir, 'references', 'voice.md'), (persona.voiceBook || renderVoiceBook(persona)).trim() + '\n');

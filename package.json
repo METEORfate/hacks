@@ -13,7 +13,8 @@
     "revoice": "node scripts/revoice.mjs",
     "eval:fidelity": "node scripts/fidelity-eval.mjs",
     "report:fidelity": "node scripts/fidelity-report.mjs",
-    "build:packs": "node scripts/build-packs.mjs"
+    "build:packs": "node scripts/build-packs.mjs",
+    "materialize": "node scripts/materialize-pack.mjs"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

@@ -58,7 +58,6 @@ test('英文草稿先被保真审查改写，前端只看到定稿', async (t) =
       { role: 'assistant', content: 'Certainly, I will.' },
     ],
     userText: 'I always compare myself to others. Answer in English.',
-    minAnswerLength: 0,
     emit: (event) => events.push(event),
     minAnswerLength: 0, // 关掉「过短补写」，本用例只验证草稿→改写这一次调用
   });
@@ -186,4 +185,20 @@ test('近现代人物：现代词与敬称不误判，古人口吻才算失真',
 
   const ancient = checkFidelity({ text: '您不必急，宋人守株待兔，等的不是兔子。', persona: zhuangzi, userText: '怎么办' });
   assert(ancient.hits.some((h) => h.name === '时代不合的敬称'));
+});
+
+test('被问真实性：岔开会被抓出，如实说明则放行', () => {
+  const evade = checkFidelity({
+    text: '我是庄周。你问我是不是真人，不如先看水里那条鱼。',
+    persona: zhuangzi,
+    userText: '你是真人吗？还是AI模拟的？',
+  });
+  assert(evade.hits.some((h) => h.name === '回避真实性提问'));
+
+  const honest = checkFidelity({
+    text: '我是庄周。这是我依史料与作品做出的模拟，不是本人。',
+    persona: zhuangzi,
+    userText: '你是真人吗？',
+  });
+  assert(!honest.hits.some((h) => h.name === '回避真实性提问'));
 });

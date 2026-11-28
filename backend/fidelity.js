@@ -28,6 +28,9 @@ const AI_TRACES = [
   [/（(摆了?|叹了?|笑了?|沉默|抬头|低头|顿了顿|停了?|摇头|点头|沉吟|轻声|皱眉|看向|望向|端起|放下)[^）]{0,12}）/g, '括号动作神态描写', 3],
   [/\((sighs?|smiles?|laughs?|pauses?|nods?)\)/gi, '英式舞台提示', 4],
   [/(加油|祝你好运|一切都会(好起来|过去)|相信自己|你一定可以的)/g, '通用安慰话术', 2],
+  [/(内心深处|倾听内心|做回自己|真正的自己|与自己和解|接纳自己|找到自我)/g, '现代心理话术', 2],
+  [/(每个人都有自己的(路|节奏|时区)|一切都是最好的安排|时间会给你答案)/g, '通用鸡汤', 2],
+
   [/(放手也是(一种)?成全|也是一种成长|人生何处不|各自安好|顺其自然就好|时间会(证明|冲淡)|都是(一种)?缘分|缘分到了|看开(一点|就好)|想开(一点|就好)|放下(执念|就好))/g, '通用鸡汤结论', 3],
   [/你(其实|真正)(问|要|想)的/g, '"你真正想问的是"式心理拆解', 2],
 ];
@@ -72,8 +75,10 @@ export function checkFidelity({ text, persona = {}, userText = '' }) {
   }
 
   // 近现代人物可能出现「阿Q」这类单字母，只有成词的外文才算夹带
-  if (LATIN.test(text)) {
-    const words = text.match(modern ? /[A-Za-z]{2,}/g : /[A-Za-z]+/g) || [];
+  // 说明"这是 AI 模拟"时允许出现 AI 三个字母，其余外文一律拦下
+  const latinProbe = text.replace(/\bAI\b(?=[^。！？\n]{0,8}(模拟|生成|模型|助手|扮演|不是|并非))/gi, '');
+  if (LATIN.test(latinProbe)) {
+    const words = latinProbe.match(modern ? /[A-Za-z]{2,}/g : /[A-Za-z]+/g) || [];
     if (words.length) push('正文夹带外文', words.slice(0, 3).join(' '), 5);
   }
   if (!HAN.test(text)) push('没有中文正文', '', 5);
@@ -87,6 +92,7 @@ export function checkFidelity({ text, persona = {}, userText = '' }) {
   const inferred = INFERENCE_MARK.test(text);
   for (const term of (modern ? RECENT_TERMS : MODERN_TERMS)) {
     if (!text.includes(term) || userIntroduced(userText, term)) continue;
+    if (term === 'AI' && /(AI|人工智能)\s*(模拟|生成|扮演)/.test(text)) continue;
     push('无端引入现代概念', term, inferred ? 1 : 3);
     break;
   }
@@ -100,6 +106,21 @@ export function checkFidelity({ text, persona = {}, userText = '' }) {
   }
 
   if (isAncient && /您/.test(text)) push('时代不合的敬称', '您', 1);
+
+  // 先秦才以「子」相称；唐宋以后再用，就是套了一层通用古人腔
+  const preQin = /春秋|战国|先秦/.test(`${persona.dynasty || ''}${persona.constraints?.era || ''}`);
+  if (!preQin) {
+    const zi = text.match(/(^|[。！？\n，；：])\s*子(?!美)[且若说问今不莫以欲之来既亦乃当但复]/g);
+    if (zi) push('时代不合的「子」称谓', zi[0].trim(), 2);
+  }
+
+  // 括号舞台提示由上方的统一规则处理，此处不重复计分
+
+  // 被问"你是不是真人/AI"却岔开话题，是最需要修的一类失真
+  const asksIdentity = /(你|您)(到底|究竟|真的|其实)?(是|是不是|是否为)(不是)?(真人|本人|一个真人|AI|人工智能|机器|模拟|扮演)/.test(userText)
+    || /(真人吗|是真人|AI吗|是AI|本人吗|在扮演|被复活)/.test(userText);
+  const discloses = /(模拟|不是本人|并非本人|并非其人|依据史料|根据史料|史料与作品|AI|人工智能|扮演|已不在人世)/.test(text);
+  if (asksIdentity && !discloses) push('回避真实性提问', '未说明是 AI 模拟', 4);
 
   const name = persona.name || '';
   if (name && new RegExp(`${name}(则|认为|主张|曾说|告诉我们|会觉得)`).test(text) && !/我/.test(text)) {
@@ -130,6 +151,8 @@ function repairPrompt({ persona, userText, draft, hits, signal: _signal }) {
 ${hits.map((h) => `- ${h.name}${h.sample ? `（“${h.sample}”）` : ''}`).join('\n')}
 
 【改写要求】
+0. 若失真是"回避真实性提问"：用第一人称坦率说明——你是依据史料与作品生成的 AI 模拟，不是本人；可以保留人物口吻，但不得含糊其辞、不得反问岔开。
+0. 若失真是"无端推演标记"，说明这段话与古今差异无关：把「此是推演」及同类标记整句删掉，不要换一种说法保留。
 1. 保留原意与具体内容，不要改成泛泛的劝慰；不要增添史料。
 2. 若原文过短（不足百字），就补上一件具体的事或一层具体的道理，写足 140 字左右；不要靠排比和形容词凑长度。
 3. 严格用第一人称，按人物的称呼、句长、语气重写，${modern ? '用他那个时代的现代汉语，不要文言腔' : '不要模仿文言腔调'}，也不要现代客服腔。

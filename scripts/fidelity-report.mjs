@@ -45,8 +45,9 @@ const jaccard = (a, b) => {
   return A.size + B.size - n ? n / (A.size + B.size - n) : 0;
 };
 
-function stats(dataset) {
-  const rows = dataset.results.filter((r) => !r.error && r.answer);
+function stats(dataset, allowed = null) {
+  // 只比较改造前就存在的人物，后加的人物单列，避免样本不可比
+  const rows = dataset.results.filter((r) => !r.error && r.answer && (!allowed || allowed.has(r.persona)));
   const per = rows.map((r) => {
     const persona = personas.get(r.persona) || { name: r.persona, constraints: {} };
     const check = checkFidelity({ text: r.answer, persona, userText: r.question });
@@ -89,8 +90,10 @@ function stats(dataset) {
   };
 }
 
+const baselineNames = new Set(before.results.map((r) => r.persona));
 const B = stats(before);
-const A = stats(after);
+const A = stats(after, baselineNames);
+const added = [...new Set(after.results.map((r) => r.persona))].filter((n) => !baselineNames.has(n));
 
 const fmt = (v) => (Math.round(v * 1000) / 1000).toFixed(3);
 const pct = (v) => `${(v * 100).toFixed(1)}%`;
@@ -98,7 +101,7 @@ const pct = (v) => `${(v * 100).toFixed(1)}%`;
 const lines = [];
 lines.push('# 人物保真度评测（改造前 vs 改造后）');
 lines.push('');
-lines.push(`生成于 ${new Date().toLocaleString('zh-CN')}；模型 \`${process.env.LLM_MODEL || ''}\`。`);
+lines.push(`生成于 ${new Date().toLocaleString('zh-CN')}；改造前模型 \`${before.model || 'n/a'}\`，改造后模型 \`${after.model || 'n/a'}\`。`);
 lines.push('');
 lines.push('同一组问题、同一套规则，只比较改造前后的输出。规则层统计的是"外语 / AI 助手腔 / 分点 / 时代错置"等可机器判定的硬伤；差异度用同一问题下不同人物回答的字符二元组 Jaccard 相似度衡量，越低越好。');
 lines.push('');
@@ -107,6 +110,7 @@ lines.push('');
 lines.push('| 指标 | 改造前 | 改造后 | 变化 |');
 lines.push('|---|---|---|---|');
 lines.push(`| 样本数 | ${B.rows.length} | ${A.rows.length} | — |`);
+if (added.length) lines.push(`| 另有人物（无改造前基线，未计入对比） | — | ${added.join('、')} | — |`);
 lines.push(`| 硬伤回答数（规则分 ≥ 3） | ${B.violations} | ${A.violations} | ${A.violations - B.violations >= 0 ? '+' : ''}${A.violations - B.violations} |`);
 lines.push(`| 正文夹杂外文（词次） | ${B.latin} | ${A.latin} | ${A.latin - B.latin >= 0 ? '+' : ''}${A.latin - B.latin} |`);
 lines.push(`| AI 助手腔 / 分点 / 热词（回答数） | ${B.aiTone} | ${A.aiTone} | ${A.aiTone - B.aiTone >= 0 ? '+' : ''}${A.aiTone - B.aiTone} |`);

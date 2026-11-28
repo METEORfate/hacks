@@ -528,7 +528,7 @@ async function renderChat(hash, signal) {
           <div class="composer-row">
             <div class="composer-hint">
               <label class="toggle-mem" title="开启后，可从你发送的消息提取长期记忆">
-                <input type="checkbox" id="memToggle" /><span class="sw"></span>允许保存长期记忆
+                <input type="checkbox" id="memToggle" checked /><span class="sw"></span>允许保存长期记忆
               </label>
               <span>Enter 发送 · Shift+Enter 换行</span>
             </div>
