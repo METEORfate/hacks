@@ -12,3 +12,4 @@ assets/source/
 server*.log
 .shot-*.png
 .server.log
+.screenshots/
