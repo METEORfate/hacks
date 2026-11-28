@@ -406,6 +406,7 @@ p { margin: 0; }
   margin-bottom: 46px;
   padding-top: 26px;
   border-top: 1px solid var(--line);
+  counter-increment: sec;
 }
 .section-head h2 {
   display: flex;
@@ -416,19 +417,18 @@ p { margin: 0; }
 }
 /* 章节编号：一 / 二 / 三，形成档案的卷次感 */
 #app { counter-reset: sec; }
-.section { counter-increment: sec; }
 .section-head h2::before {
   content: counter(sec, cjk-ideographic);
   flex: none;
-  width: 0.92em;
-  height: 0.92em;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
-  font-size: 0.42em;
+  font-size: 14px;
   font-weight: 400;
+  line-height: 1;
   color: var(--cinnabar);
   border: 1px solid rgba(164, 54, 42, 0.34);
-  transform: translateY(0.06em);
 }
 .section-head p { color: var(--muted); max-width: 46ch; font-size: 13.5px; line-height: 1.85; }
 
@@ -1474,6 +1474,18 @@ body.is-chat .footer { display: none; }
   max-width: 100%;
 }
 .starter:hover { border-color: var(--cinnabar); color: var(--cinnabar); background: rgba(251, 247, 238, 0.7); }
+/* 窄屏下三条建议问题各占一行，输入区被顶到只剩半屏；改成横向滑一行 */
+@media (max-width: 640px) {
+  .starters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+  }
+  .starters::-webkit-scrollbar { display: none; }
+  .starter { flex: 0 0 auto; white-space: nowrap; }
+}
 
 .chat-empty {
   text-align: center;
@@ -1926,7 +1938,7 @@ body.is-chat .footer { display: none; }
   .footer-meta { text-align: left; }
 }
 @media (max-width: 720px) {
-  .wrap, .footer-inner { padding: 0 22px; }
+  .wrap, .footer-inner { padding-left: 22px; padding-right: 22px; }
   .diff-strip { grid-template-columns: 1fr; }
   .diff-card { padding: 24px 0 26px; border-right: none; border-left: none !important; border-bottom: 1px solid var(--line); }
   .diff-card:last-child { border-bottom: none; }
@@ -1949,6 +1961,7 @@ body.is-chat .footer { display: none; }
   .section { padding: 64px 0; }
   .section-head { flex-direction: column; align-items: flex-start; gap: 16px; }
   .section-head h2 { font-size: 27px; }
+  .section-head h2::before { width: 28px; height: 28px; font-size: 12px; }
   .result-card { grid-template-columns: 1fr; padding: 24px; }
   .result-portrait { max-width: 220px; }
   .page-head { padding: 44px 0 34px; }
