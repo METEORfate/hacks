@@ -60,69 +60,97 @@ function eraOf(persona) {
   return [persona.dynasty, persona.years].filter(Boolean).join(' ');
 }
 
-/* ---------------- 调度：这一轮谁说话 ---------------- */
+/* ---------------- 调度：接下来这几句谁驳谁 ---------------- */
 
-function normalizePlan(data, personas, messages) {
+const DEPTH = { min: 2, max: 4, fallback: 3 };
+
+/** 一张席的「交锋深度」：用户说完一句后，故人之间来回几句 */
+export function depthOf(session) {
+  const n = Number(session?.depth);
+  if (!Number.isFinite(n)) return DEPTH.fallback;
+  return Math.min(DEPTH.max, Math.max(DEPTH.min, Math.round(n)));
+}
+
+/** 谁最久没说话谁先上 */
+function rotation(personas, messages) {
+  const lastAt = new Map();
+  messages.forEach((message, index) => {
+    if (message.personaId) lastAt.set(message.personaId, index);
+  });
+  return personas.slice().sort((a, b) => (lastAt.get(a.id) ?? -1) - (lastAt.get(b.id) ?? -1));
+}
+
+/**
+ * 排一条「接龙」：第一个人接 seedReplyTo，之后每个人都接前一个人的话。
+ * 同一人不会连着说两句，所以两三个人的席也能真的来回顶。
+ */
+function buildChain({ personas, messages, want, seedReplyTo = 'user' }) {
+  if (!personas.length) return [];
+  const order = rotation(personas, messages);
+  const plan = [];
+  for (let i = 0; i < want; i += 1) {
+    const prev = plan[plan.length - 1];
+    const who = order.find((p) => !prev || p.id !== prev.id);
+    if (!who || (prev && prev.id === who.id)) break;
+    const replyTo = i === 0 ? seedReplyTo : prev.id;
+    plan.push({ id: who.id, replyTo, intent: '' });
+  }
+  return plan;
+}
+
+function normalizePlan(data, personas, messages, want) {
   const ids = new Set(personas.map((p) => p.id));
   const raw = Array.isArray(data?.speakers) ? data.speakers : [];
-  const seen = new Set();
   const plan = [];
   for (const item of raw) {
     const id = typeof item?.id === 'string' ? item.id.trim() : '';
-    if (!ids.has(id) || seen.has(id)) continue;
-    seen.add(id);
+    if (!ids.has(id)) continue;
+    const prev = plan[plan.length - 1];
+    // 同一个人不连着说两句；说过的人后面还可以回来反驳
+    if (prev && prev.id === id) continue;
     const target = typeof item?.replyTo === 'string' ? item.replyTo.trim() : '';
-    const replyTo = target === 'user' || (ids.has(target) && target !== id) ? target : 'user';
+    let replyTo = 'user';
+    if (ids.has(target) && target !== id) replyTo = target;
+    else if (target !== 'user') replyTo = prev ? prev.id : 'user';
+    // 第二句起一律接席上的人：否则又变成「每个人分别回答提问者」
+    if (plan.length && replyTo === 'user') replyTo = prev.id;
     plan.push({
       id,
       replyTo,
       intent: typeof item?.intent === 'string' ? item.intent.trim().slice(0, 80) : '',
     });
-    if (plan.length >= 2) break;
+    if (plan.length >= want) break;
   }
   void messages;
   return plan;
 }
 
-/** 调度模型失灵时退回到「谁最久没说话就谁说」 */
-function fallbackPlan(personas, messages) {
-  const lastAt = new Map();
-  messages.forEach((message, index) => {
-    if (message.personaId) lastAt.set(message.personaId, index);
-  });
-  const last = messages[messages.length - 1];
-  const pool = personas.filter((p) => !last || last.personaId !== p.id);
-  const list = (pool.length ? pool : personas).slice().sort(
-    (a, b) => (lastAt.get(a.id) ?? -1) - (lastAt.get(b.id) ?? -1)
-  );
-  const who = list[0] || personas[0];
-  if (!who) return [];
-  const replyTo = last?.personaId && last.personaId !== who.id ? last.personaId : 'user';
-  return [{ id: who.id, replyTo, intent: '' }];
+/** 调度模型失灵时：按轮换顺序硬排一条接龙，至少保证他们会互相接话 */
+function fallbackPlan({ personas, messages, want, seedReplyTo = 'user' }) {
+  return buildChain({ personas, messages, want, seedReplyTo });
 }
 
-async function planSpeakers({ topic, personas, messages, mode, signal }) {
+async function planSpeakers({ topic, personas, messages, mode, want, signal, seedReplyTo = 'user' }) {
   const roster = personas
     .map((p) => `- ${p.name}（id:${p.id}，${eraOf(p)}${p.title ? `，${p.title}` : ''}）`)
     .join('\n');
   const task = mode === 'continue'
-    ? '提问者没有插话，席间安静了一小会儿。谁自然地接下去？'
-    : '提问者刚说完话。';
+    ? '提问者没有插话，席间安静了一小会儿。接下来这几句他们自己怎么接下去？'
+    : '提问者刚说完一句。';
 
-  const system = `你是「千年圆桌」的调度者。你不说话，只决定这一轮由谁开口。
+  const system = `你是「千年圆桌」的调度者。你不说话，只安排接下来这几句由谁说、谁驳谁。
 在席：
 ${roster}
 
 议题：${topic}
 
-规则：
-- 只安排 1 到 2 人。多数情况一个人就够；只有当某人的话很可能激起另一位反驳时，才安排第二个人。
-- 刚说完话的人这一轮不要接自己；同一人不要连着三轮先开口。
-- 若最近有人被质疑、被点名，或提问者的话明显冲着某一人，由他回应。
-- 若几个人已经开始车轱辘话，换一个还没说话的人，逼他给一个新角度。
-- 不要每轮都把所有人叫上；有人一直沉默是正常的。
-replyTo 填 "user" 表示回应提问者，填某个 id 表示回应席上那个人。
-intent 用一句不超过 40 字的中文告诉他这一轮该干什么（接谁的话、质疑什么、推进到哪），不要替他写台词。
+这是席上的交锋，不是几个人分别回答提问者：
+- 排 2 到 ${want} 句。第一句可以是回应提问者（replyTo 填 "user"），但从第二句起，replyTo 必须填席上某人的 id——后一个人要接前一个人的话，不要都回过头去答提问者。
+- 第一句之后，下一句必须换一个人，并且立场要和他有摩擦：不同意、挑他的前提，或把他推到他自己没敢去的结论上。
+- 同一个 id 不要连着出现两次；三个人都在场时，尽量让第三个人也接上话。
+- 若最近有人被质疑、被点名，或提问者的话明显冲着某一人，由他先说。
+- 若几个人已经在车轱辘话，换一个还没说话的人，逼他给一个新角度。
+intent 用一句不超过 40 字的中文告诉他这一句干什么（驳谁哪一点、往哪儿推、要不要翻自己的立场），不要替他写台词。
 只输出 JSON：{"speakers":[{"id":"...","replyTo":"user","intent":"..."}]}`;
 
   try {
@@ -134,16 +162,28 @@ intent 用一句不超过 40 字的中文告诉他这一轮该干什么（接谁
           content: `${task}\n\n最近的对话：\n${transcript(messages, { budget: 1400, limit: 8 }) || '（还没有人说话）'}`,
         },
       ],
-      temperature: 0.5,
-      maxTokens: 500,
+      temperature: 0.62,
+      maxTokens: 600,
       signal,
     });
-    const plan = normalizePlan(data, personas, messages);
-    if (plan.length) return plan;
+    const plan = normalizePlan(data, personas, messages, want);
+    if (!plan.length) throw new Error('empty plan');
+    // 调度只排了一句时补成接龙，别让席面又变回一问一答
+    if (plan.length < want && personas.length >= 2) {
+      const tail = buildChain({
+        personas,
+        messages: [...messages, { personaId: plan[plan.length - 1].id }],
+        want: want - plan.length,
+        seedReplyTo: plan[plan.length - 1].id,
+      });
+      const lastId = plan[plan.length - 1].id;
+      plan.push(...tail.filter((step) => step.id !== lastId));
+    }
+    if (plan.length) return plan.slice(0, want);
   } catch {
     signal?.throwIfAborted?.();
   }
-  return fallbackPlan(personas, messages);
+  return fallbackPlan({ personas, messages, want, seedReplyTo });
 }
 
 /* ---------------- 提示词：席间的这一刻 ---------------- */
@@ -155,13 +195,20 @@ function sceneBlock({ topic, persona, personas, mode, replyTo, intent, forced })
   const lines = [
     '【此刻】',
     `你与${roster}同坐一席，对面是一位现代提问者。桌上没有议程，只有一壶茶。议题是「${topic}」。`,
-    '这是一场连续的谈话，不是轮流演讲：别人说过的，你要么反对，要么推进到他没有到的地方；不要复述他，也不要说"你说得对"这类客套。',
+    '这是一场当面交锋，不是轮流回答问题：你要接住上一个人说的具体一句，反对就说出你反对的是哪一句，推进就把他没走到的那一步替他走完。',
+    '你们是彼此在争，不是各自向提问者汇报观点——不要每个人都从头表一遍态，也不要复述别人说过的。',
+    '不要复述他，也不要说"你说得对""确实如此"这类客套。',
   ];
-  if (target) lines.push(`这一轮你接${target.name}的话——不必转述他，直接顶回去或者补上他没说的那一层。`);
-  else if (mode !== 'opening') lines.push('这一轮你接提问者的话。');
+  if (target) {
+    lines.push(
+      `这一轮你接${target.name}的话：先点出他哪一句你不认（或哪一步跳得太快），再给出你的道理；不必转述他。`
+    );
+  } else if (mode !== 'opening') {
+    lines.push('这一轮你接提问者的话，但别把他的话当成只有你能答——答完就给席上留一个可争的口子。');
+  }
   if (forced) lines.push('提问者点了你的名，你要正面回应他，不要绕开。');
   lines.push(
-    `篇幅：${LENGTH[mode] || LENGTH.user} 字，一段，最多两段。可以只回一句、可以反问、可以承认刚才被说动再补一个转折。`,
+    `篇幅：${LENGTH[mode] || LENGTH.user} 字，一段，最多两段。可以只回一句、可以反问、可以承认刚被说动再补一个转折。`,
     '不要总结全场，不要给三步方案，不要用一句格言收尾。不要提"议题""圆桌""这一轮""发言"这些词。',
     '只写你自己要说的话；不要写别人的名字加冒号的对白；不要用括号写动作、神态、场景或语气（连"（笑了笑）"这样的一句也不行）。'
   );
@@ -232,7 +279,7 @@ async function speakTurn({ session, persona, personas, step, mode, emit, signal 
 
 /* ---------------- 对外：开席 / 接话 / 收束 ---------------- */
 
-/** 开席：每人先应一声，后者接前者的话，不是各说各的独白 */
+/** 开席：先各自立一句，然后立刻互相顶回去——不是一排独白 */
 export async function runOpening({ session, personas, emit, signal, persist }) {
   let spoken = 0;
   for (const [index, persona] of personas.entries()) {
@@ -255,6 +302,44 @@ export async function runOpening({ session, personas, emit, signal, persist }) {
       console.error('[roundtable] 开席发言失败', persona.name, error.message);
     }
   }
+
+  // 立论之后补一轮交锋：让他们当场就着彼此的话争起来
+  const rebut = buildChain({
+    personas,
+    messages: session.messages,
+    want: Math.min(2, depthOf(session)),
+    seedReplyTo: session.messages.at(-1)?.personaId || 'user',
+  });
+  for (const step of rebut) {
+    signal?.throwIfAborted?.();
+    const persona = personas.find((p) => p.id === step.id);
+    const target = personas.find((p) => p.id === step.replyTo);
+    if (!persona) continue;
+    await sleep(320);
+    try {
+      const message = await speakTurn({
+        session,
+        persona,
+        personas,
+        step: {
+          ...step,
+          intent: target
+            ? `接${target.name}的话：他刚说的哪一句你最不认，直接顶回去，别客套。`
+            : step.intent,
+        },
+        mode: 'continue',
+        emit,
+        signal,
+      });
+      session.messages.push(message);
+      persist?.(session);
+      spoken += 1;
+    } catch (error) {
+      signal?.throwIfAborted?.();
+      console.error('[roundtable] 开席交锋失败', persona.name, error.message);
+    }
+  }
+
   if (!spoken) throw new Error('席上没人开口');
   session.updatedAt = new Date().toISOString();
   persist?.(session);
@@ -276,15 +361,53 @@ export async function runTurn({ session, personas, text, mode = 'user', emit, si
   }
 
   emit({ type: 'thinking' });
+  const want = depthOf(session);
+  const seedReplyTo =
+    mode === 'continue'
+      ? session.messages.filter((m) => m.personaId).at(-1)?.personaId || 'user'
+      : 'user';
   const mentioned = clean ? personas.filter((p) => clean.includes(`@${p.name}`)) : [];
-  const plan = mentioned.length
-    ? mentioned.slice(0, 2).map((p) => ({
+
+  let plan;
+  if (mentioned.length) {
+    // 被点名的人先正面回应；但说完就交回席上，由别人来驳他——不然就是私聊
+    const named = mentioned.slice(0, 2);
+    plan = named.map((p, i) => ({
       id: p.id,
-      replyTo: 'user',
-      intent: '提问者点了你的名，正面回应他。',
+      replyTo: i === 0 ? 'user' : named[0].id,
+      intent: '提问者点了你的名，先正面回应他，把话说满，别绕开。',
       forced: true,
-    }))
-    : await planSpeakers({ topic: session.topic, personas, messages: session.messages, mode, signal });
+    }));
+    if (want > plan.length) {
+      const lastNamed = plan[plan.length - 1];
+      const rest = personas.filter((p) => !named.some((n) => n.id === p.id));
+      const tail = buildChain({
+        personas: rest,
+        messages: [...session.messages, { personaId: lastNamed.id }],
+        want: want - plan.length,
+        seedReplyTo: lastNamed.id,
+      });
+      plan.push(
+        ...tail.map((step, i) => ({
+          ...step,
+          intent:
+            i === 0
+              ? `接${named[named.length - 1].name}的话：他刚那番话你不一定认，挑一处直接顶回去。`
+              : `驳${personas.find((p) => p.id === step.replyTo)?.name || '上一位'}，换一个新角度，别重复。`,
+        }))
+      );
+    }
+  } else {
+    plan = await planSpeakers({
+      topic: session.topic,
+      personas,
+      messages: session.messages,
+      mode,
+      want,
+      seedReplyTo,
+      signal,
+    });
+  }
 
   emit({
     type: 'plan',

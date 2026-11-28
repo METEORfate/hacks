@@ -1729,6 +1729,40 @@ body.is-chat .footer { display: none; }
 .table-acts { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .table-tip { font-size: 12px; line-height: 1.9; color: var(--muted); }
 
+/* 交锋深度：2 / 3 / 4 句 */
+.depth-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.depth-label {
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+.depth-seg { display: inline-flex; border: 1px solid var(--line-soft); }
+.depth-btn {
+  min-width: 34px;
+  padding: 5px 9px;
+  border: 0;
+  border-left: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--serif);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s;
+}
+.depth-btn:first-child { border-left: 0; }
+.depth-btn:hover { background: rgba(255, 255, 255, 0.5); }
+.depth-btn.on { background: var(--ink); color: var(--paper); }
+.depth-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.depth-note { font-size: 11px; color: var(--muted); }
+.table-side .depth-seg { margin-bottom: 10px; }
+
 .rt-msg { display: flex; gap: 14px; align-items: flex-start; animation: rise 0.45s ease both; }
 .rt-face {
   width: 34px; height: 34px;
@@ -1832,6 +1866,67 @@ body.is-chat .footer { display: none; }
 }
 .toast.err { border-left-color: var(--cinnabar); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+/* ---------- 唤醒浮标：切到别的页面也能看见蒸馏进度 ---------- */
+.distill-dock {
+  position: fixed;
+  left: 26px;
+  bottom: 26px;
+  z-index: 88;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(390px, calc(100vw - 52px));
+  padding: 12px 18px;
+  background: var(--ink);
+  color: #f6f1e5;
+  text-decoration: none;
+  font-size: 12.5px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  box-shadow: var(--shadow-md);
+  border-left: 2px solid var(--gold);
+  animation: toastIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.distill-dock[hidden] { display: none; }
+.distill-dock b { font-family: var(--serif); font-weight: 500; letter-spacing: 0.08em; }
+.distill-dock .dd-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.distill-dock .dd-dot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--gold);
+  flex: none;
+}
+.distill-dock.is-running .dd-dot {
+  background: var(--cinnabar);
+  animation: dockPulse 1.6s ease-in-out infinite;
+}
+.distill-dock.is-error { border-left-color: var(--cinnabar); }
+.distill-dock.is-error .dd-dot { background: var(--cinnabar); }
+.distill-dock .dd-go {
+  padding-left: 12px;
+  border-left: 1px solid rgba(246, 241, 229, 0.18);
+  color: rgba(246, 241, 229, 0.58);
+  font-size: 11.5px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+.distill-dock:hover .dd-go { color: #f6f1e5; }
+@keyframes dockPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(164, 54, 42, 0.3); }
+  50% { box-shadow: 0 0 0 9px rgba(164, 54, 42, 0); }
+}
+/* 对话页左侧是记忆栏，浮标压缩一点，别压住按钮 */
+body.is-chat .distill-dock { padding: 9px 13px; font-size: 11.5px; bottom: 20px; left: 20px; }
+body.is-chat .distill-dock .dd-text { max-width: 150px; }
+@media (max-width: 720px) {
+  .distill-dock { left: 12px; right: 12px; bottom: 12px; max-width: none; justify-content: space-between; }
+  .toast-stack { bottom: 82px; }
+}
 
 .error-box {
   border: 1px solid rgba(164, 54, 42, 0.32);

@@ -322,8 +322,15 @@ app.get('/api/roundtables', (req, res) => {
   res.json({ sessions });
 });
 
+/** 交锋深度：你每说一句，他们之间来回几句 */
+const clampDepth = (value) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 3;
+  return Math.min(4, Math.max(2, Math.round(n)));
+};
+
 app.post('/api/roundtables', (req, res) => {
-  const { personaIds, topic } = req.body || {};
+  const { personaIds, topic, depth } = req.body || {};
   if (!Array.isArray(personaIds) || personaIds.length < 2 || personaIds.length > 3) {
     return res.status(400).json({ error: '请选择两到三位故人' });
   }
@@ -332,8 +339,21 @@ app.post('/api/roundtables', (req, res) => {
   if (personas.length !== unique.length) return res.status(400).json({ error: '请选择不同的有效人物' });
   const text = trimmed(topic);
   if (!text || text.length > 400) return res.status(400).json({ error: '请输入 1–400 字的议题' });
-  const session = createRoundtable(req.echoesSession, { personaIds: personas.map((p) => p.id), topic: text });
+  const session = createRoundtable(req.echoesSession, {
+    personaIds: personas.map((p) => p.id),
+    topic: text,
+    depth: clampDepth(depth),
+  });
   res.status(201).json({ session: decorate(session, personas) });
+});
+
+app.patch('/api/roundtables/:rid', (req, res) => {
+  const { depth } = req.body || {};
+  if (!Number.isFinite(Number(depth))) return res.status(400).json({ error: '交锋深度需要是数字' });
+  req.rt.depth = clampDepth(depth);
+  req.rt.updatedAt = new Date().toISOString();
+  saveRoundtable(req.echoesSession, req.rt);
+  res.json({ session: decorate(req.rt, req.rtPersonas) });
 });
 
 app.get('/api/roundtables/:rid', (req, res) => {

@@ -34,18 +34,13 @@ async function getJSON(url, opts) {
   return data;
 }
 
-/** SSE 流式请求 */
-async function postStream(url, body, onEvent, signal) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `请求失败 (${res.status})`);
-  }
+const streamFailed = async (res) => {
+  const data = await res.json().catch(() => ({}));
+  throw new Error(data.error || `请求失败 (${res.status})`);
+};
+
+/** 逐帧读取 SSE 响应；收到 done 才算正常结束 */
+async function readSSE(res, onEvent) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -66,6 +61,25 @@ async function postStream(url, body, onEvent, signal) {
     }
   }
   if (!finished) throw new Error('连接提前结束，请重试');
+}
+
+/** SSE 流式请求 */
+async function postStream(url, body, onEvent, signal) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) await streamFailed(res);
+  return readSSE(res, onEvent);
+}
+
+/** 订阅一条服务端已在跑的长任务（GET），from=N 可先补齐错过的事件 */
+async function getStream(url, onEvent, signal) {
+  const res = await fetch(url, { signal });
+  if (!res.ok) await streamFailed(res);
+  return readSSE(res, onEvent);
 }
 
 /** 预置故人的画像兜底：档案包未写 portrait 时，用同名素材补上 */
@@ -154,6 +168,8 @@ async function router() {
   }
   initReveal();
   syncNavHeight();
+  renderDistillDock();
+  ensureDistillPoll();
 }
 
 async function loadPersonas(signal) {
@@ -402,11 +418,13 @@ function renderAwaken(_hash, signal) {
 
   $('#nameForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (distill.status === 'running') return toast(`「${distill.name}」还在唤醒中，稍等片刻`, true);
     const name = $('#nameInput').value.trim();
     if (!name) return toast('先写一个名字', true);
     await startDistill(name, quick, signal);
   });
   $('#nameInput').focus();
+  resumeDistill(signal);
 }
 
 const STAGES = [
@@ -419,10 +437,142 @@ const STAGES = [
   { key: 'save', label: '唤醒人物', hint: '写入故人阁，此后可随时对话' },
 ];
 
-async function startDistill(name, quick, signal) {
+/* ---- 唤醒任务：跑在服务端，页面只是「看客」 ----
+   蒸馏要跑一两分钟。以前它挂在一条 SSE 连接上，一切换页面连接就断、任务跟着死。
+   现在任务编号记在本地：换页、刷新、关标签页都不影响进度，
+   回到本页时用快照 + from=N 补齐错过的事件，界面原样复原。 */
+
+const DISTILL_KEY = 'echoes.distill.job';
+const distill = { jobId: '', name: '', quick: true, status: 'idle', seen: false, stageLabel: '', notified: false };
+let distillCtl = null;   // 本页挂着的实时流
+let distillPoll = null;  // 不在唤醒页时用轮询跟进
+let ritualTimer = null;
+
+function readDistillJob() {
+  try {
+    const data = JSON.parse(localStorage.getItem(DISTILL_KEY) || 'null');
+    return data?.jobId ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDistillJob(patch) {
+  Object.assign(distill, patch);
+  try {
+    if (distill.jobId) {
+      localStorage.setItem(
+        DISTILL_KEY,
+        JSON.stringify({
+          jobId: distill.jobId,
+          name: distill.name,
+          quick: distill.quick,
+          status: distill.status,
+          seen: distill.seen,
+        })
+      );
+    } else {
+      localStorage.removeItem(DISTILL_KEY);
+    }
+  } catch {
+    /* 无痕模式下写不了本地存储，不影响流程 */
+  }
+  renderDistillDock();
+}
+
+const forgetDistillJob = () =>
+  writeDistillJob({ jobId: '', name: '', status: 'idle', seen: false, stageLabel: '' });
+
+/* ---- 别处的浮标：离开唤醒页也能看见进度 ---- */
+
+function distillDockEl() {
+  let el = $('#distillDock');
+  if (!el) {
+    el = document.createElement('a');
+    el.id = 'distillDock';
+    el.href = '#/awaken';
+    el.className = 'distill-dock';
+    el.hidden = true;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function renderDistillDock() {
+  const el = distillDockEl();
+  const onAwaken = (location.hash || '').startsWith('#/awaken');
+  const visible = Boolean(distill.jobId) && !onAwaken && (distill.status === 'running' || !distill.seen);
+  el.hidden = !visible;
+  if (!visible) return;
+  const running = distill.status === 'running';
+  el.classList.toggle('is-running', running);
+  el.classList.toggle('is-error', distill.status === 'error');
+  const stage = running && distill.stageLabel ? ` · ${distill.stageLabel}` : '';
+  const text = running
+    ? `正在唤醒 <b>${esc(distill.name)}</b>${stage}`
+    : distill.status === 'error'
+      ? `唤醒中断：<b>${esc(distill.name)}</b>`
+      : `<b>${esc(distill.name)}</b> 已入驻故人阁`;
+  el.innerHTML = `<span class="dd-dot"></span><span class="dd-text">${text}</span><span class="dd-go">回去看</span>`;
+}
+
+/** 不在唤醒页时，每 4 秒问一次服务端，浮标与提示跟着走 */
+function ensureDistillPoll() {
+  if (distillPoll || !distill.jobId) return;
+  distillPoll = setInterval(async () => {
+    if (!distill.jobId || distill.status !== 'running') {
+      clearInterval(distillPoll);
+      distillPoll = null;
+      return;
+    }
+    if (document.hidden) return;
+    if ((location.hash || '').startsWith('#/awaken')) return; // 唤醒页自己会处理，避免重复提示
+    if (distillCtl && !distillCtl.signal.aborted) return; // 唤醒页里已经连着实时流
+    try {
+      const { job } = await getJSON(`/api/distill/${encodeURIComponent(distill.jobId)}`);
+      if (job.status === 'running') {
+        distill.stageLabel = STAGES.find((s) => s.key === job.stage)?.label || '';
+        renderDistillDock();
+        return;
+      }
+      writeDistillJob({ status: job.status, name: job.persona?.name || distill.name });
+      if (job.status === 'done') {
+        state.personas = [];
+        if (!distill.notified) toast(`${job.persona?.name || distill.name} 已入驻故人阁`);
+        distill.notified = true;
+      } else if (!distill.notified) {
+        distill.notified = true;
+        toast(job.error || '唤醒中断了', true);
+      }
+    } catch (error) {
+      if (/已结束/.test(error.message)) forgetDistillJob(); // 任务已过期或服务重启过
+    }
+  }, 4000);
+}
+
+/* ---- 仪式界面 ---- */
+
+function stopRitualTimer() {
+  clearInterval(ritualTimer);
+  ritualTimer = null;
+}
+
+/** 唤名页整块收起，只剩仪式；失败时再放回来，免得用户改不了名字 */
+function lockAwakenForm(busy) {
   const wakeBtn = $('#wakeBtn');
-  if (wakeBtn.disabled) return;
+  const nameInput = $('#nameInput');
+  document.querySelector('#awakenView')?.classList.toggle('is-running', busy);
+  if (wakeBtn) {
+    wakeBtn.disabled = busy;
+    wakeBtn.textContent = busy ? '唤醒中…' : '唤醒 →';
+  }
+  if (nameInput) nameInput.disabled = busy;
+  document.querySelectorAll('#modeSwitch button').forEach((b) => (b.disabled = busy));
+}
+
+function mountRitual(name, offsetMs = 0) {
   const root = $('#ritualRoot');
+  if (!root) return null;
   root.innerHTML = `
   <div class="ritual ritual-live">
     <div class="ritual-portal">
@@ -444,100 +594,175 @@ async function startDistill(name, quick, signal) {
           <div class="s-status">等待</div>
         </div>`
       ).join('')}</div>
-      <div class="note-stream" id="noteStream" hidden></div>
+      <div class="note-stream" hidden></div>
     </div>
     <div id="resultRoot"></div>
   </div>`;
-  /* 唤名页整块收起，页面只剩仪式；不收起的话表单会被顶到导航栏下露出半行 */
-  document.querySelector('#awakenView')?.classList.add('is-running');
-  wakeBtn.disabled = true;
-  wakeBtn.textContent = '唤醒中…';
-  const nameInput = $('#nameInput');
-  const modeButtons = document.querySelectorAll('#modeSwitch button');
-  if (nameInput) nameInput.disabled = true;
-  modeButtons.forEach((b) => (b.disabled = true));
+  lockAwakenForm(true);
   window.scrollTo({ top: 0, behavior: 'auto' });
 
-  const startedAt = performance.now();
-  const timer = setInterval(() => {
+  stopRitualTimer();
+  const startedAt = performance.now() - offsetMs;
+  ritualTimer = setInterval(() => {
     const el = $('#ritualTimer');
     if (el) el.textContent = `${((performance.now() - startedAt) / 1000).toFixed(1)} 秒`;
   }, 100);
+  return root;
+}
 
-  const noteEl = $('#noteStream');
-  let noteOpen = false;
-
-  try {
-    await postStream('/api/distill', { name, quick }, (ev) => {
-      if (ev.type === 'stage') {
-        const el = document.querySelector(`[data-stage="${ev.key}"]`);
-        if (!el) return;
-        if (ev.status === 'start') {
-          el.classList.add('active');
-          el.querySelector('.s-status').textContent = '进行中';
-          const portal = $('#portalStatus');
-          if (portal) portal.textContent = `正在${ev.label || '唤醒'}…`;
-        } else {
-          el.classList.remove('active');
-          el.classList.add('done');
-          el.querySelector('.s-status').textContent = ev.status === 'skipped' ? '已跳过' : '完成';
-          if (ev.detail) el.querySelector('.s-detail').textContent = ev.detail;
-          if (ev.note) el.querySelector('.s-detail').textContent += `　（${ev.note}）`;
-          if (ev.warnings?.length) {
-            el.querySelector('.s-detail').textContent += `　⚠ ${ev.warnings.join('；')}`;
-          }
-          if (ev.key === 'save') {
-            const portal = $('#portalStatus');
-            if (portal) portal.textContent = '已苏醒';
-          }
-        }
-      } else if (ev.type === 'note') {
-        if (!noteOpen) {
-          noteOpen = true;
-          noteEl.hidden = false;
-        }
-        noteEl.textContent += ev.text;
-        noteEl.scrollTop = noteEl.scrollHeight;
-      } else if (ev.type === 'done') {
-        showResult(ev.persona, ev.elapsed, ev.existing);
+/** 一个事件落到界面上；回放与实时共用这套逻辑，重连后能原样复原 */
+function applyDistillEvent(ev) {
+  const root = $('#ritualRoot');
+  if (!root) return;
+  if (ev.type === 'stage') {
+    const el = root.querySelector(`[data-stage="${ev.key}"]`);
+    if (!el) return;
+    if (ev.status === 'start') {
+      el.classList.add('active');
+      el.querySelector('.s-status').textContent = '进行中';
+      distill.stageLabel = ev.label || '';
+      const portal = root.querySelector('#portalStatus');
+      if (portal) portal.textContent = `正在${ev.label || '唤醒'}…`;
+    } else {
+      el.classList.remove('active');
+      el.classList.add('done');
+      el.querySelector('.s-status').textContent = ev.status === 'skipped' ? '已跳过' : '完成';
+      if (ev.detail) el.querySelector('.s-detail').textContent = ev.detail;
+      if (ev.note) el.querySelector('.s-detail').textContent += `　（${ev.note}）`;
+      if (ev.warnings?.length) {
+        el.querySelector('.s-detail').textContent += `　⚠ ${ev.warnings.join('；')}`;
       }
-    }, signal);
-  } catch (e) {
-    if (!signal.aborted) showError(e.message);
-  } finally {
-    clearInterval(timer);
-    wakeBtn.disabled = false;
-    wakeBtn.textContent = '唤醒 →';
-    if (nameInput) nameInput.disabled = false;
-    modeButtons.forEach((b) => (b.disabled = false));
+      if (ev.key === 'save') {
+        const portal = root.querySelector('#portalStatus');
+        if (portal) portal.textContent = '已苏醒';
+      }
+    }
+  } else if (ev.type === 'note') {
+    const noteEl = root.querySelector('.note-stream');
+    if (!noteEl) return;
+    noteEl.hidden = false;
+    noteEl.textContent += ev.text;
+    noteEl.scrollTop = noteEl.scrollHeight;
   }
+}
 
-  function showError(msg) {
-    /* 失败要把唤名页放回来，否则用户改不了名字也换不了人 */
-    document.querySelector('#awakenView')?.classList.remove('is-running');
-    const portal = $('#portalStatus');
-    if (portal) portal.textContent = '中断';
-    const active = root.querySelector('.stage.active');
-    active?.classList.remove('active');
-    if (active) active.querySelector('.s-status').textContent = '中断';
-    const box = document.createElement('div');
-    box.className = 'error-box';
-    box.innerHTML = `<span>${esc(msg)}</span>
-      <button class="btn btn-sm" id="retryBtn">重试一次</button>`;
-    $('#resultRoot').appendChild(box);
-    box.querySelector('#retryBtn').addEventListener('click', () => {
-      box.remove();
-      startDistill(name, quick, signal);
-    });
-    toast(msg, true);
+async function startDistill(name, quick, pageSignal) {
+  const wakeBtn = $('#wakeBtn');
+  if (!wakeBtn || wakeBtn.disabled) return;
+  lockAwakenForm(true);
+  let job;
+  try {
+    ({ job } = await getJSON('/api/distill', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, quick }),
+      signal: pageSignal,
+    }));
+  } catch (error) {
+    lockAwakenForm(false);
+    if (!pageSignal?.aborted) toast(error.message, true);
+    return;
   }
+  distill.notified = false;
+  writeDistillJob({ jobId: job.id, name, quick, status: job.status, seen: false, stageLabel: '' });
+  mountRitual(name);
+  attachDistill(job, 0, pageSignal);
+}
 
-  function showResult(persona, elapsed, existing) {
-    const p = persona;
-    if (existing) root.querySelector('.ritual-body').hidden = true;
-    const portal = $('#portalStatus');
-    if (portal) portal.textContent = existing ? '已在故人阁' : '已苏醒';
-    $('#resultRoot').innerHTML = `
+/** from=N：先补齐第 N 条之后错过的事件，再接上后续 */
+function attachDistill(job, from, pageSignal) {
+  distillCtl?.abort();
+  const ctl = new AbortController();
+  distillCtl = ctl;
+  pageSignal?.addEventListener('abort', () => ctl.abort(), { once: true });
+
+  getStream(
+    `/api/distill/${encodeURIComponent(job.id)}/stream?from=${from}`,
+    (ev) => {
+      if (ctl.signal.aborted) return;
+      if (ev.type === 'done') {
+        showResult(ev.persona, ev.elapsed, ev.existing);
+        return;
+      }
+      applyDistillEvent(ev);
+      if (ev.type === 'stage') renderDistillDock();
+    },
+    ctl.signal
+  ).catch((error) => {
+    if (ctl.signal.aborted || pageSignal?.aborted) return;
+    writeDistillJob({ status: 'error' });
+    showError(error.message || '唤醒中断了，请重试。', job.name, job.quick);
+  });
+}
+
+/** 回到本页时接续未完成的唤醒：快照补进度，再接实时流 */
+async function resumeDistill(pageSignal) {
+  const saved = readDistillJob();
+  if (!saved) return;
+  Object.assign(distill, saved);
+  if (saved.seen) {
+    forgetDistillJob(); // 结果已经看过，本地记录可以清掉
+    return;
+  }
+  let job;
+  try {
+    ({ job } = await getJSON(`/api/distill/${encodeURIComponent(saved.jobId)}`, { signal: pageSignal }));
+  } catch (error) {
+    if (pageSignal?.aborted) return;
+    forgetDistillJob();
+    return;
+  }
+  if (pageSignal?.aborted) return;
+
+  const title = job.persona?.name || job.name || distill.name || saved.name;
+  writeDistillJob({ status: job.status, name: title });
+
+  if (job.status === 'running') {
+    mountRitual(title, Math.max(0, Date.now() - (job.startedAt || Date.now())));
+    job.events.forEach(applyDistillEvent);
+    attachDistill(job, job.events.length, pageSignal);
+    return;
+  }
+  if (distill.seen) return;
+  mountRitual(title, job.elapsed ? job.elapsed * 1000 : 0);
+  job.events.forEach(applyDistillEvent);
+  if (job.status === 'done' && job.persona) showResult(job.persona, job.elapsed, job.existing);
+  else showError(job.error || '唤醒中断了，请重试。', title, job.quick);
+}
+
+function showError(msg, name, quick) {
+  stopRitualTimer();
+  lockAwakenForm(false); // 失败要把唤名页放回来，否则改不了名字也换不了人
+  const root = $('#ritualRoot');
+  if (!root) return;
+  const portal = root.querySelector('#portalStatus');
+  if (portal) portal.textContent = '中断';
+  const active = root.querySelector('.stage.active');
+  active?.classList.remove('active');
+  if (active) active.querySelector('.s-status').textContent = '中断';
+  const host = root.querySelector('#resultRoot');
+  if (!host || host.querySelector('.error-box')) return;
+  host.innerHTML = `<div class="error-box"><span>${esc(msg)}</span>
+      <button class="btn btn-sm" id="retryBtn">重试一次</button></div>`;
+  host.querySelector('#retryBtn').addEventListener('click', () => {
+    host.innerHTML = '';
+    forgetDistillJob();
+    startDistill(name, quick, pageController.signal);
+  });
+  toast(msg, true);
+}
+
+function showResult(persona, elapsed, existing) {
+  const root = $('#ritualRoot');
+  if (!root || !persona) return;
+  const p = persona;
+  stopRitualTimer();
+  if (existing) root.querySelector('.ritual-body').hidden = true;
+  const portal = root.querySelector('#portalStatus');
+  if (portal) portal.textContent = existing ? '已在故人阁' : '已苏醒';
+  const host = root.querySelector('#resultRoot');
+  if (!host) return;
+  host.innerHTML = `
       <div class="result-card result-reveal">
         <div class="result-visual">
           ${portrait(p, 'result-portrait', 'pc-initial')}
@@ -566,44 +791,47 @@ async function startDistill(name, quick, signal) {
           </details>
         </div>
       </div>`;
-    const peek = $('#resultRoot .archive-peek');
-    peek?.addEventListener('toggle', async () => {
-      if (!peek.open || peek.dataset.loaded) return;
-      peek.dataset.loaded = '1';
-      const pre = peek.querySelector('pre');
-      try {
-        const data = await getJSON(`/api/personas/${encodeURIComponent(peek.dataset.id)}/archive`);
-        const a = data.archive || {};
-        pre.textContent = [
-          a.style || '',
-          '',
-          '—— 可考原话 ——',
-          a.voiceBook || '',
-          '',
-          '—— 案例库 ——',
-          a.casebook || '',
-        ].join('\n');
-      } catch {
-        pre.textContent = '档案读取失败';
-      }
-    });
-    toast(existing ? `${p.name}已在故人阁` : `${p.name}已入驻故人阁`);
-    state.personas = [];
-    $('#resultRoot').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    $('#againAwaken')?.addEventListener('click', () => {
-      document.querySelector('#awakenView')?.classList.remove('is-running');
-      root.innerHTML = '';
-      const input = $('#nameInput');
-      if (input) {
-        input.value = '';
-        input.disabled = false;
-        input.focus();
-      }
-      document.querySelectorAll('#modeSwitch button').forEach((b) => (b.disabled = false));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
-  }
+  const peek = host.querySelector('.archive-peek');
+  peek?.addEventListener('toggle', async () => {
+    if (!peek.open || peek.dataset.loaded) return;
+    peek.dataset.loaded = '1';
+    const pre = peek.querySelector('pre');
+    try {
+      const data = await getJSON(`/api/personas/${encodeURIComponent(peek.dataset.id)}/archive`);
+      const a = data.archive || {};
+      pre.textContent = [
+        a.style || '',
+        '',
+        '—— 可考原话 ——',
+        a.voiceBook || '',
+        '',
+        '—— 案例库 ——',
+        a.casebook || '',
+      ].join('\n');
+    } catch {
+      pre.textContent = '档案读取失败';
+    }
+  });
+  // 结果已呈现：记住「看过」，回到本页不再重复弹一次
+  writeDistillJob({ status: 'done', seen: true, name: p.name });
+  state.personas = [];
+  if (!distill.notified) toast(existing ? `${p.name}已在故人阁` : `${p.name}已入驻故人阁`);
+  distill.notified = true;
+  host.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  $('#againAwaken')?.addEventListener('click', () => {
+    forgetDistillJob();
+    lockAwakenForm(false);
+    root.innerHTML = '';
+    const input = $('#nameInput');
+    if (input) {
+      input.value = '';
+      input.disabled = false;
+      input.focus();
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
 }
+
 /* ---------------- 对话页 ---------------- */
 
 async function renderChat(hash, signal) {
@@ -978,9 +1206,23 @@ async function renderSetup(signal) {
             ${TOPICS.map((t) => `<button data-topic="${esc(t)}">· ${esc(t)}</button>`).join('')}
           </div>
         </div>
+        <div class="depth-row">
+          <span class="depth-label">交锋</span>
+          <div class="depth-seg" id="depthSeg" role="radiogroup" aria-label="每回交锋几句">
+            ${[2, 3, 4]
+              .map(
+                (n) =>
+                  `<button type="button" class="depth-btn${n === 3 ? ' on' : ''}" data-depth="${n}" role="radio" aria-checked="${
+                    n === 3
+                  }">${n} 句</button>`
+              )
+              .join('')}
+          </div>
+          <span class="depth-note">你每说一句，他们之间来回几句</span>
+        </div>
         <button class="btn btn-ink" id="startRound" style="width:100%;margin-top:16px">开席 →</button>
         <p class="table-lede">
-          开席后是一张真正的茶席：他们先各自应一声，之后谁接话由席上的气氛决定。你可以随时开口、@ 某个人，或者只在一旁听他们说。
+          开席后是一张真正的茶席：他们先各自立一句，随即互相驳起来。你可以随时开口、@ 某个人，或者只在一旁听他们争。
         </p>
 
         ${recent.length ? `<div class="recent-rounds">
@@ -1024,6 +1266,18 @@ async function renderSetup(signal) {
     })
   );
 
+  let depth = 3;
+  $('#depthSeg').addEventListener('click', (e) => {
+    const el = e.target.closest('.depth-btn');
+    if (!el) return;
+    depth = Number(el.dataset.depth);
+    document.querySelectorAll('.depth-btn').forEach((b) => {
+      const on = b === el;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+  });
+
   const btn = $('#startRound');
   btn.addEventListener('click', async () => {
     const topic = $('#topicInput').value.trim();
@@ -1036,7 +1290,7 @@ async function renderSetup(signal) {
       const data = await getJSON('/api/roundtables', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ personaIds: [...picked], topic }),
+        body: JSON.stringify({ personaIds: [...picked], topic, depth }),
         signal,
       });
       location.hash = `#/round/${data.session.id}`;
@@ -1071,6 +1325,7 @@ async function renderTable(rid, signal) {
   const byId = new Map(personas.map((p) => [p.id, p]));
   const api = (path) => `/api/roundtables/${encodeURIComponent(session.id)}${path}`;
   const names = personas.map((p) => p.name);
+  let depth = Math.min(4, Math.max(2, Number(session.depth) || 3));
 
   app.innerHTML = `
   <div class="chat-view round-chat">
@@ -1096,6 +1351,20 @@ async function renderTable(rid, signal) {
         </div>
       </div>
       <div class="side-block">
+        <h5><span>交锋</span><span id="depthNow">${depth} 句</span></h5>
+        <div class="depth-seg" id="depthSegSide" role="radiogroup" aria-label="每回交锋几句">
+          ${[2, 3, 4]
+            .map(
+              (n) =>
+                `<button type="button" class="depth-btn${n === depth ? ' on' : ''}" data-depth="${n}" role="radio" aria-checked="${
+                  n === depth
+                }">${n}</button>`
+            )
+            .join('')}
+        </div>
+        <p class="table-tip">你每说一句，他们之间接着来回几句。数字越大，他们越会自己吵下去。</p>
+      </div>
+      <div class="side-block">
         <h5><span>这一席</span></h5>
         <div class="table-acts">
           <a class="btn btn-sm btn-ghost" href="#/round">另开一席</a>
@@ -1105,7 +1374,7 @@ async function renderTable(rid, signal) {
       <div class="side-block">
         <h5><span>怎么聊</span></h5>
         <p class="table-tip">
-          直接说话就行，他们会自己决定谁接、说几句。想点某个人就 @ 他；想只听他们说，就按「让他们再聊两句」。吵到一处时，可以请主持人收束一次。
+          直接说话就行。你插一句，他们会接着彼此的话争下去，不是一人一句地答你。想点某个人就 @ 他——被点名的人先答，其余的人随即驳他。想只听他们说，就按「再聊两句」。
         </p>
       </div>
     </aside>
@@ -1114,7 +1383,7 @@ async function renderTable(rid, signal) {
       <div class="chat-top">
         <div class="who"><span class="dot-live"></span>千年圆桌 <small>${esc(names.join(' · '))}</small></div>
         <div class="chat-tools">
-          <button class="btn btn-sm btn-ghost" id="nudge"><span class="lbl-long">让他们再聊两句</span><span class="lbl-short">再聊两句</span></button>
+          <button class="btn btn-sm btn-ghost" id="nudge"><span class="lbl-long">让他们再辩两句</span><span class="lbl-short">再辩两句</span></button>
           <button class="btn btn-sm btn-ghost" id="summon"><span class="lbl-long">请主持人收束</span><span class="lbl-short">收束</span></button>
           <button class="btn btn-sm btn-ghost mobile-chat-side" id="showTableSide" aria-expanded="false" aria-controls="tableSide">席面</button>
         </div>
@@ -1128,7 +1397,7 @@ async function renderTable(rid, signal) {
           <textarea id="rtInput" rows="1" maxlength="2000" aria-label="插一句话" placeholder="插一句，或者 @ 一个人…"></textarea>
           <div class="composer-row">
             <div class="composer-hint">
-              <span>他们自己决定谁接话 · Enter 发送<span class="hide-narrow"> · Shift+Enter 换行</span></span>
+              <span>他们会接着彼此的话争 · Enter 发送<span class="hide-narrow"> · Shift+Enter 换行</span></span>
             </div>
             <button class="send-btn" id="rtSend" aria-label="发送" title="发送">↑</button>
           </div>
@@ -1352,6 +1621,28 @@ async function renderTable(rid, signal) {
   nudge.addEventListener('click', () => run('/turn', { mode: 'continue' }));
   summon.addEventListener('click', () => run('/summary', {}));
 
+  $('#depthSegSide').addEventListener('click', async (event) => {
+    const el = event.target.closest('.depth-btn');
+    if (!el) return;
+    depth = Number(el.dataset.depth);
+    document.querySelectorAll('#depthSegSide .depth-btn').forEach((b) => {
+      const on = b === el;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    $('#depthNow').textContent = `${depth} 句`;
+    try {
+      await getJSON(api(''), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ depth }),
+        signal,
+      });
+    } catch (error) {
+      if (!signal.aborted) toast(error.message, true);
+    }
+  });
+
   $('#showTableSide').addEventListener('click', (event) => {
     const opened = $('.round-chat').classList.toggle('show-chat-side');
     event.currentTarget.setAttribute('aria-expanded', String(opened));
@@ -1387,4 +1678,7 @@ window.addEventListener('scroll', () => {
 });
 
 window.addEventListener('hashchange', router);
+
+// 刷新页面后接着认领上一次没看完的唤醒任务
+Object.assign(distill, readDistillJob() || {});
 router();

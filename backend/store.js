@@ -192,12 +192,13 @@ const roundFile = (scope, id) => path.join(ROUND_DIR, `${scope}__${id}.json`);
  * 一张席面就是一份对话记录：谁在席上、议题是什么、说过哪些话。
  * 存盘后刷新页面还能接着聊，和普通群聊一样。
  */
-export function createRoundtable(scope, { personaIds, topic }) {
+export function createRoundtable(scope, { personaIds, topic, depth }) {
   const at = new Date().toISOString();
   const session = {
     id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     topic,
     personaIds: [...personaIds],
+    depth: Number.isFinite(Number(depth)) ? Number(depth) : 3,
     messages: [],
     createdAt: at,
     updatedAt: at,
