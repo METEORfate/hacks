@@ -360,9 +360,7 @@ p { margin: 0; }
   object-fit: cover;
   filter: grayscale(0.22) contrast(1.04);
   transform: scale(1.02);
-  animation: slowZoom 30s ease-in-out infinite alternate;
 }
-@keyframes slowZoom { from { transform: scale(1.02); } to { transform: scale(1.1); } }
 .hero-art .art-caption {
   position: absolute;
   left: -28px;
