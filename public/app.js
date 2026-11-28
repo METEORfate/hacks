@@ -183,7 +183,9 @@ async function loadPersonas(signal) {
 async function renderHome(_hash, signal) {
   if (!state.personas.length) await loadPersonas(signal);
   signal.throwIfAborted();
-  const presets = state.personas.filter((p) => p.source === 'preset');
+  const featured = ['sushi', 'libai', 'wangyangming']
+    .map((id) => state.personas.find((p) => p.id === id && p.source === 'preset'))
+    .filter(Boolean);
   const distilled = state.personas.filter((p) => p.source === 'distilled');
 
   app.innerHTML = `
@@ -277,7 +279,7 @@ async function renderHome(_hash, signal) {
   </section>` : ''}
   `;
 
-  $('#homeGrid').innerHTML = presets.slice(0, 3).map(cardHTML).join('') + awakenCardHTML();
+  $('#homeGrid').innerHTML = featured.map(cardHTML).join('') + awakenCardHTML();
 }
 
 function cardHTML(p) {

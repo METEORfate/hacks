@@ -2126,6 +2126,10 @@ body.is-chat .distill-dock .dd-text { max-width: 150px; }
   .footer-inner { flex-direction: column; gap: 26px; }
   .footer-meta { text-align: left; }
 }
+@media (min-width: 721px) and (max-width: 1080px) {
+  #homeGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 @media (max-width: 720px) {
   .wrap, .footer-inner { padding-left: 22px; padding-right: 22px; }
   .diff-strip { grid-template-columns: 1fr; }
