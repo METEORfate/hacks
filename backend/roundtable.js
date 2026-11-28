@@ -84,6 +84,36 @@ function normalizePlan(data, personas, messages, want, seedReplyTo) {
   return plan;
 }
 
+/** 寒暄、道谢这类话不值得让一桌人轮流接，其余内容才补足句数 */
+const TRIVIAL = /^(你好|您好|hi|hello|在吗|谢谢|多谢|辛苦了|再见|拜拜|晚安|早安|早上好|晚上好|嗯|哦|好的|ok|收到)[。！!~～\s]*$/i;
+
+function worthMore(mode, text) {
+  if (mode === 'continue') return true;
+  const t = String(text || '').trim();
+  return t.length >= 8 && !TRIVIAL.test(t);
+}
+
+/**
+ * 调度者常常只排一句。内容够聊时，按上限补足，并让人接着上一位说，
+ * 免得"接话上限"只是个永远用不到的上限。
+ */
+function topUpPlan(plan, { personas, want, seedReplyTo, mode, text }) {
+  if (plan.length >= want || personas.length < 2 || !worthMore(mode, text)) return plan;
+  const filled = [...plan];
+  while (filled.length < want) {
+    const prev = filled.at(-1)?.id || seedReplyTo || 'user';
+    const next = personas.find((p) => p.id !== prev && !filled.some((s) => s.id === p.id))
+      || personas.find((p) => p.id !== prev);
+    if (!next) break;
+    filled.push({
+      id: next.id,
+      replyTo: prev,
+      intent: '接着上一位刚说的，补充、追问或提出不同看法',
+    });
+  }
+  return filled;
+}
+
 async function planSpeakers({ topic, personas, messages, mode, want, signal, seedReplyTo = 'user' }) {
   const roster = personas
     .map((p) => `- ${p.name}（id:${p.id}，${eraOf(p)}${p.title ? `，${p.title}` : ''}）`)
@@ -91,6 +121,11 @@ async function planSpeakers({ topic, personas, messages, mode, want, signal, see
   const task = mode === 'continue'
     ? '提问者没有插话，席间安静了一小会儿。接下来这几句他们自己怎么接下去？'
     : '提问者刚说完一句。';
+  const first = mode === 'continue'
+    ? seedReplyTo === 'user'
+      ? '第一句接提问者（replyTo 填 "user"）'
+      : '第一句接上一位刚说话的人（replyTo 填他的 id）'
+    : '第一句通常接提问者（replyTo 填 "user"），也可以接他明确提到的、已经说过话的故人';
 
   const system = `你是「千年圆桌」的调度者。你只安排接下来由谁回应。
 在席：
@@ -98,9 +133,10 @@ ${roster}
 
 议题：${topic}
 
-- 根据刚刚的话排 1 到 ${want} 句。问候、简单追问或已经说清的事，通常只需一人回应。有人能补充、追问或提出不同意见时，再安排他接话。
-- 如果提问者刚发了消息，优先回应其中的具体意思。第一句通常接提问者（replyTo 填 "user"），也可以接他明确提到的、已经说过话的故人。
-- 每句按实际接话对象填 replyTo（"user" 或该故人的 id）。同一人不要连着发言，无需所有人都说。
+- 按 ${want} 句来排。${want} 是这一轮该凑到的目标，不是上限：只要席上还有话可接，就排满，让他们真的聊起来。
+- 只有提问者只是打招呼、道谢、说"嗯"，或内容已经被说尽时，才排 1 句。
+- ${first}；第二句起要接上一位说的话（replyTo 填上一位的 id），补充、反驳、追问都行，不要各说各的、各表一遍态。
+- 尽量让不同的人交替开口，人少时可以来回接，但同一人不要连着发言。
 - intent 用不超过 40 字给这一句作提示，写清回应哪一点，不要替人写台词。
 只输出 JSON：{"speakers":[{"id":"...","replyTo":"user","intent":"..."}]}`;
 
@@ -229,11 +265,32 @@ function saveMessage(session, message, persist, signal) {
 /* ---------------- 对外：开席 / 接话 / 收束 ---------------- */
 
 export async function runOpening({ session, personas, emit, signal, persist }) {
-  if (!session.messages.length) {
-    const persona = personas[0];
-    await speakTurn({
-      session, persona, personas, step: { replyTo: 'user' }, mode: 'opening', emit, signal, persist,
-    });
+  if (!session.messages.length && personas.length) {
+    const want = depthOf(session);
+    for (let i = 0; i < want; i += 1) {
+      signal?.throwIfAborted();
+      const persona = personas[i % personas.length];
+      const previous = i === 0 ? 'user' : session.messages.at(-1)?.personaId || 'user';
+      const step = i === 0
+        ? { replyTo: 'user' }
+        : { replyTo: previous, intent: '接住上一位刚说的，补充、追问或者不同意' };
+      try {
+        await speakTurn({
+          session,
+          persona,
+          personas,
+          step,
+          mode: i === 0 ? 'opening' : 'continue',
+          emit,
+          signal,
+          persist,
+        });
+      } catch (error) {
+        signal?.throwIfAborted();
+        console.error('[roundtable] 开场接话失败', persona.name, error.message);
+        if (i === 0) throw error;
+      }
+    }
   }
   emit({ type: 'done', session });
   return session;
@@ -261,7 +318,7 @@ export async function runTurn({ session, personas, text, messageId, mode = 'user
   }
 
   emit({ type: 'thinking' });
-  const want = mode === 'continue' ? 2 : depthOf(session);
+  const want = depthOf(session);
   const seedReplyTo = mode === 'continue'
     ? session.messages.findLast((m) => m.role !== 'moderator')?.personaId || 'user'
     : 'user';
@@ -272,9 +329,12 @@ export async function runTurn({ session, personas, text, messageId, mode = 'user
     .sort((a, b) => a.at - b.at);
   const plan = mentioned.length
     ? mentioned.slice(0, want).map(({ persona }) => ({ id: persona.id, replyTo: 'user', forced: true }))
-    : await planSpeakers({
-        topic: session.topic, personas, messages: session.messages, mode, want, seedReplyTo, signal,
-      });
+    : topUpPlan(
+        await planSpeakers({
+          topic: session.topic, personas, messages: session.messages, mode, want, seedReplyTo, signal,
+        }),
+        { personas, want, seedReplyTo, mode, text: clean }
+      );
 
   emit({
     type: 'plan',

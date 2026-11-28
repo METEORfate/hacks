@@ -351,7 +351,7 @@ app.post('/api/roundtables', (req, res) => {
 
 app.patch('/api/roundtables/:rid', (req, res) => {
   const { depth } = req.body || {};
-  if (!Number.isFinite(Number(depth))) return res.status(400).json({ error: '交锋深度需要是数字' });
+  if (!Number.isFinite(Number(depth))) return res.status(400).json({ error: '接话上限需要是数字' });
   const session = roundRuns.get(roundKey(req, req.rt.id))?.session || req.rt;
   session.depth = clampDepth(depth);
   session.updatedAt = new Date().toISOString();

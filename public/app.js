@@ -1227,7 +1227,7 @@ async function renderSetup(signal) {
               )
               .join('')}
           </div>
-          <span class="depth-note">故人会按聊天内容决定谁接话，也可以只回一句。</span>
+          <span class="depth-note">故人会互相接话；内容够聊时会接近上限，寒暄可能只回一句。</span>
         </div>
         <button class="btn btn-ink" id="startRound" style="width:100%;margin-top:16px">开席 →</button>
 
@@ -1368,7 +1368,7 @@ async function renderTable(rid, signal) {
             )
             .join('')}
         </div>
-        <p class="table-tip">每条消息最多有这么多句回复。</p>
+        <p class="table-tip">内容够聊时，故人会互相接话到这个句数。</p>
       </div>
       <div class="side-block">
         <h5><span>这一席</span></h5>
