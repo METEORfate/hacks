@@ -451,20 +451,6 @@ export async function runDistill({ name, quick, emit, signal }) {
     .map((c, i) => `## 案例${i + 1}：${txt(c?.title) || '未命名'}\n- 处境：${txt(c?.situation)}\n- 做法：${txt(c?.action)}\n- 依据：${txt(c?.principle)}\n- 出处：${txt(c?.source) || '待核'}`)
     .join('\n\n');
 
-  /* 5.5 人物卡文案：与对白并行，失败不阻断。没有它，新唤醒的故人在故人阁里只是一张空白卡 */
-  const metaPromise = completeJSON({
-    messages: [
-      { role: 'system', content: '你是人物档案编辑，只输出严格合法的 JSON。' },
-      {
-        role: 'user',
-        content: `请为「${displayName}」写一张故人阁人物卡。\n身份：${dossier}\n思想档案节选：\n${skill.slice(0, 2200)}\n可考原话：\n${references.slice(0, 4).map((r) => `《${r.title}》${r.quote || ''}`).join('\n')}\n\n要求：\n- title：8–14 字，一句有钩子的判断，不要书名号，不要写“人物简介”。\n- intro：45–80 字，写他今天能对年轻人说什么，不要履历堆砌。\n- tags：4–6 个两字词，如“逆境、选择、自由”。\n- starters：3 个现代年轻人会问的问题，每个 16–30 字，必须是他能从自身思想回答的处境题。\n只输出：{"title":"","intro":"","tags":[""],"starters":[""]}`,
-      },
-    ],
-    temperature: 0.6,
-    maxTokens: 700,
-    signal,
-  }).catch(() => ({}));
-
   /* 6. Few-shot 对白 */
   stage('dialogues', '编写模拟对白', 'start');
   let dialogues = [];
@@ -496,19 +482,6 @@ export async function runDistill({ name, quick, emit, signal }) {
   const scenes = [...new Set(dialogues.map((d) => d.scene))];
   stage('dialogues', '编写模拟对白', 'done', { detail: `${dialogues.length} 组 · 覆盖${scenes.join('、')}` });
 
-  /* 6.5 收拢人物卡文案 */
-  const meta = await metaPromise;
-  const skillProse = skill
-    .split(/\r?\n/)
-    .filter((line) => line.trim() && !line.startsWith('#') && !line.startsWith('-'))
-    .join(' ')
-    .replace(/\s+/g, ' ');
-  const cardTitle = (txt(meta.title) || txt(personaBase.identity) || '一个从纸上回来的人').slice(0, 24);
-  const cardIntro = (txt(meta.intro) || skillProse).slice(0, 120);
-  const cardTags = strings(meta.tags).map((tag) => tag.slice(0, 8)).slice(0, 6);
-  const cardStarters = strings(meta.starters).map((item) => item.slice(0, 40)).slice(0, 3);
-  const works = [...new Set(references.map((r) => r.title).filter(Boolean))].slice(0, 5);
-
   /* 7. 校验与保存 */
   stage('verify', '人格保真校验', 'start');
   const warnings = ['引文与史实候选需人工复核'];
@@ -517,16 +490,12 @@ export async function runDistill({ name, quick, emit, signal }) {
   const voiceBook = renderVoiceBook({ references });
   const persona = {
     ...personaBase,
-    title: cardTitle,
-    intro: cardIntro,
-    tags: cardTags.length ? cardTags : ['思想', '选择', '自我'],
+    title: '',
+    intro: '',
+    tags: [],
     quote: references[0]?.quote || '',
-    works,
-    starters: cardStarters.length ? cardStarters : [
-      '我最近做了一件没人支持的事，还该不该继续？',
-      '如果努力了很久还是没有结果，怎么办？',
-      '我该怎么判断一件事值不值得做？',
-    ],
+    works: references.map((r) => r.title).slice(0, 5),
+    starters: [],
     skill,
     style,
     styleDoc,
