@@ -1,7 +1,11 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ROOT, allPersonas, getPersona, getChats, appendChats, clearChats, getMemory, addMemories, deleteMemory } from './backend/store.js';
+import {
+  ROOT, allPersonas, getPersona, getChats, appendChats, clearChats,
+  getMemory, addMemories, deleteMemory, updateMemory,
+} from './backend/store.js';
 import { runChat } from './backend/chat.js';
 import { runDistill } from './backend/distill.js';
 import { runRoundtable } from './backend/roundtable.js';
@@ -49,6 +53,14 @@ app.get('/api/personas/:id', (req, res) => res.json({
   },
 }));
 app.get('/api/personas/:id/memory', (req, res) => res.json({ memory: getMemory(req.storageId) }));
+app.patch('/api/personas/:id/memory/:mid', (req, res) => {
+  if (busy.has(req.storageId)) return res.status(409).json({ error: '请等待当前回复完成' });
+  const text = trimmed(req.body?.text);
+  if (!text || text.length > 120) return res.status(400).json({ error: '请输入 1–120 字的记忆' });
+  const memory = updateMemory(req.storageId, req.params.mid, text);
+  if (!memory) return res.status(404).json({ error: '这条记忆已不存在' });
+  res.json({ memory });
+});
 app.delete('/api/personas/:id/memory/:mid', (req, res) => {
   if (busy.has(req.storageId)) return res.status(409).json({ error: '请等待当前回复完成' });
   res.json({ memory: deleteMemory(req.storageId, req.params.mid) });

@@ -40,6 +40,7 @@ export async function stream({ messages, temperature = 0.7, maxTokens = 1600, on
   const decoder = new TextDecoder();
   let buffer = '';
   let full = '';
+  let finished = false;
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -50,7 +51,11 @@ export async function stream({ messages, temperature = 0.7, maxTokens = 1600, on
       const t = line.trim();
       if (!t.startsWith('data:')) continue;
       const payload = t.slice(5).trim();
-      if (!payload || payload === '[DONE]') continue;
+      if (!payload) continue;
+      if (payload === '[DONE]') {
+        finished = true;
+        continue;
+      }
       let json;
       try {
         json = JSON.parse(payload);
@@ -59,13 +64,16 @@ export async function stream({ messages, temperature = 0.7, maxTokens = 1600, on
         continue;
       }
       if (json.error) throw new Error('模型服务中断流式响应');
-      const delta = json.choices?.[0]?.delta?.content;
+      const choice = json.choices?.[0];
+      if (choice?.finish_reason) finished = true;
+      const delta = choice?.delta?.content;
       if (typeof delta === 'string' && delta) {
         full += delta;
         onToken?.(delta, full);
       }
     }
   }
+  if (!finished) throw new Error('模型响应提前结束');
   if (!full.trim()) throw new Error('模型未返回正文');
   return full;
 }

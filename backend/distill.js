@@ -4,7 +4,7 @@ import { savePersona, allPersonas } from './store.js';
 
 const slug = (s) => {
   const map = { 苏轼: 'sushi', 李白: 'libai', 王阳明: 'wangyangming' };
-  if (map[s]) return map[s];
+  if (Object.hasOwn(map, s)) return map[s];
   return `p-${createHash('sha256').update(s).digest('hex').slice(0, 20)}`;
 };
 
@@ -137,6 +137,11 @@ ${(d.quality?.caveats || []).map((c) => `- 局限：${c}`).join('\n')}
 
 export async function runDistill({ name, quick, emit, signal }) {
   const started = Date.now();
+  const knownPersona = findPersona(name);
+  if (knownPersona) {
+    emit({ type: 'done', persona: knownPersona, existing: true, elapsed: 0 });
+    return knownPersona;
+  }
   const emitStage = (key, label, status, extra = {}) =>
     emit({ type: 'stage', key, label, status, ...extra });
 

@@ -142,3 +142,12 @@ export function deleteMemory(personaId, memoryId) {
   writeJSON(path.join(DATA_DIR, 'memory', `${personaId}.json`), list);
   return list;
 }
+
+export function updateMemory(personaId, memoryId, text) {
+  const list = getMemory(personaId);
+  const entry = list.find((item) => item.id === memoryId);
+  if (!entry) return null;
+  entry.text = text;
+  writeJSON(path.join(DATA_DIR, 'memory', `${personaId}.json`), list);
+  return list;
+}

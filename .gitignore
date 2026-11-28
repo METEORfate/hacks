@@ -8,3 +8,4 @@ backend/data/
 .DS_Store
 .workbuddy/
 assets/source/
+.e2e-*.mjs

@@ -70,7 +70,7 @@ async function postStream(url, body, onEvent, signal) {
 
 const portrait = (p, cls = '', initialClass = '') => {
   const initial = (p.name || '故').slice(0, 1);
-  if (p.portrait) {
+  if (/^\/assets\/persona-(?:sushi|libai|wangyangming)\.jpg$/.test(p.portrait || '')) {
     return `<div class="${cls}"><div class="${initialClass}">${esc(initial)}</div>
       <img src="${esc(p.portrait)}" alt="${esc(p.name)}" loading="lazy" onerror="this.remove()" /></div>`;
   }
@@ -140,8 +140,7 @@ async function renderHome(_hash, signal) {
       </div>
       <div class="hero-stats">
         <div><b>${state.personas.length}</b><span>位已苏醒的故人</span></div>
-        <div><b>${state.personas.reduce((n, p) => n + (p.works?.length || 0), 0)}</b><span>部被引用的原作</span></div>
-        <div><b>千年</b><span>可跨越的思想距离</span></div>
+        <div><b>${state.personas.reduce((n, p) => n + (p.works?.length || 0), 0)}</b><span>部档案收录作品</span></div>
       </div>
     </div>
     <div class="hero-art">
@@ -491,7 +490,7 @@ async function renderChat(hash, signal) {
           <div class="composer-row">
             <div class="composer-hint">
               <label class="toggle-mem" title="开启后，他会记住与你有关的事">
-                <input type="checkbox" id="memToggle" /><span class="sw"></span>允许保存长期记忆
+                <input type="checkbox" id="memToggle" checked /><span class="sw"></span>允许他记住我
               </label>
               <span>Enter 发送 · Shift+Enter 换行</span>
             </div>
@@ -685,8 +684,27 @@ async function renderChat(hash, signal) {
     memoryCount.textContent = memories.length;
     memoryBox.innerHTML = memories.map((m) => `<div class="mem-item">
       <span class="k">${esc(m.kind || '记忆')}</span><span>${esc(m.text)}</span>
-      <button class="x" data-memory="${esc(m.id)}" aria-label="删除记忆">×</button></div>`).join('') ||
-      '<div class="mem-empty">开启长期记忆后，可在这里查看和删除保存的内容。</div>';
+      <span class="memory-actions"><button class="x" data-edit="${esc(m.id)}">编辑</button>
+      <button class="x" data-memory="${esc(m.id)}" aria-label="删除记忆">×</button></span></div>`).join('') ||
+      '<div class="mem-empty">开启长期记忆后，可在这里管理保存的内容。</div>';
+    memoryBox.querySelectorAll('[data-edit]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        if (busy) return toast('请等待当前回复完成', true);
+        const current = memories.find((item) => item.id === button.dataset.edit);
+        const text = prompt('编辑这条记忆（1–120 字）', current.text)?.trim();
+        if (text === undefined || text === current.text) return;
+        if (!text || text.length > 120) return toast('请输入 1–120 字的记忆', true);
+        try {
+          const data = await getJSON(`/api/personas/${id}/memory/${encodeURIComponent(current.id)}`, {
+            method: 'PATCH', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
+          });
+          memories = data.memory;
+          drawMemory();
+        } catch (error) {
+          if (!signal.aborted) toast(error.message, true);
+        }
+      });
+    });
     memoryBox.querySelectorAll('[data-memory]').forEach((button) => {
       button.addEventListener('click', async () => {
         if (busy) return toast('请等待当前回复完成', true);

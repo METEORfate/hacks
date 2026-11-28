@@ -940,7 +940,8 @@ p { margin: 0; }
   cursor: pointer;
   user-select: none;
 }
-.toggle-mem input { display: none; }
+.toggle-mem input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.toggle-mem input:focus-visible + .sw { outline: 2px solid var(--cinnabar); outline-offset: 3px; }
 .toggle-mem .sw {
   width: 26px; height: 14px;
   border-radius: 999px;
@@ -1276,3 +1277,10 @@ p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+.memory-actions { display: flex; align-items: center; gap: 4px; }
+
+/* ---------- 侧栏画像微调 ---------- */
+.side-portrait { aspect-ratio: 1 / 1.08; }
+.side-portrait img { object-position: center 8%; }
+.pc-initial { font-size: 68px; color: rgba(28, 25, 23, 0.16); font-family: var(--serif); }
+.result-portrait .pc-initial { font-size: 96px; color: rgba(28, 25, 23, 0.14); }
