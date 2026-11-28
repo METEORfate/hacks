@@ -2126,6 +2126,10 @@ body.is-chat .distill-dock .dd-text { max-width: 150px; }
   .footer-inner { flex-direction: column; gap: 26px; }
   .footer-meta { text-align: left; }
 }
+@media (min-width: 721px) and (max-width: 1080px) {
+  #homeGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 @media (max-width: 720px) {
   .wrap, .footer-inner { padding-left: 22px; padding-right: 22px; }
   .diff-strip { grid-template-columns: 1fr; }
@@ -2421,4 +2425,85 @@ body.is-chat .distill-dock .dd-text { max-width: 150px; }
   .portal-name { font-size: 28px; }
   .ritual-live .ritual-body { padding: 24px 20px; }
   .result-reveal .result-info h3 { font-size: 30px; }
+}
+
+/* 结果出来后仪式栏收场：传送门是 sticky，留着会浮在结果卡上 */
+.ritual-live.is-done { grid-template-columns: minmax(0, 1fr); }
+.ritual-live.is-done .ritual-portal,
+.ritual-live.is-done .ritual-body { display: none; }
+.ritual-live.is-done #resultRoot { grid-column: 1 / -1; }
+.ritual-live.is-done .result-card { margin-top: 12px; }
+
+/* 仪式进行中：两栏等高，左栏不塌成一条 */
+.ritual-live { align-items: stretch; }
+
+/* 深底仪式面板的对比度：等待态与抬头原本几乎读不出来 */
+.ritual-live .ritual-head { color: rgba(233, 224, 207, 0.62); }
+.stage { opacity: 0.52; }
+.stage .s-label { color: #f0e8d9; }
+.stage .s-detail { color: rgba(233, 224, 207, 0.58); }
+.stage .s-status { color: rgba(233, 224, 207, 0.55); }
+
+/* 新唤醒人物暂无画像：用与故人阁一致的宣纸留白，而不是灰块 */
+.result-portrait.no-img {
+  background: linear-gradient(160deg, #f7f2e6, #ece4d4);
+  box-shadow: inset 0 0 0 1px rgba(23, 20, 15, 0.08);
+}
+.result-portrait.no-img::before {
+  content: "";
+  position: absolute; inset: 14px;
+  border: 1px solid rgba(23, 20, 15, 0.1);
+}
+.result-portrait.no-img::after {
+  content: "未收录画像";
+  position: absolute; left: 0; right: 0; bottom: 16px;
+  text-align: center;
+  font-family: var(--sans);
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  color: var(--muted);
+}
+.result-portrait.no-img .pc-initial { color: rgba(23, 20, 15, 0.3); }
+
+/* 蒸馏档案只有可考原话、没有引言时，用它撑住结果卡 */
+.r-quote {
+  margin: 16px 0 0;
+  padding-left: 16px;
+  border-left: 2px solid var(--cinnabar-soft);
+  font-family: var(--serif);
+  font-size: 19px;
+  line-height: 1.85;
+  color: var(--ink);
+}
+.r-quote::before { content: "「"; }
+.r-quote::after { content: "」"; }
+
+/* 无画像时不再挂竖排人名签：与占位里的大字重复，还压在框上 */
+.result-visual:has(.no-img) .result-vertical { display: none; }
+
+/* 唤醒入口不该做「第 4 张卡」：独占一行、右侧空两列，观感像没填满 */
+.persona-grid > .awaken-card {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  min-height: 0;
+  padding: 18px 24px;
+  text-align: left;
+}
+.persona-grid > .awaken-card .plus { width: 34px; height: 34px; flex: none; font-size: 18px; }
+.persona-grid > .awaken-card h4 { font-size: 15px; margin: 0; }
+.persona-grid > .awaken-card p { max-width: none; margin: 0; }
+.persona-grid > .awaken-card::after {
+  content: "→";
+  margin-left: auto;
+  color: var(--muted);
+  transition: color 0.25s ease, transform 0.25s ease;
+}
+.persona-grid > .awaken-card:hover::after { color: var(--cinnabar); transform: translateX(4px); }
+
+@media (max-width: 640px) {
+  .persona-grid > .awaken-card { flex-wrap: wrap; padding: 16px 18px; }
+  .persona-grid > .awaken-card p { flex: 1 1 100%; order: 3; }
 }
